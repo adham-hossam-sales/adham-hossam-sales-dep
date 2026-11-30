@@ -259,7 +259,7 @@ function authView(){
 }
 async function loadView(){
   if(!S.me)return;if(isMentorRole(S.me.role))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops')S.view='rounds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
-  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring}[S.view];if(fn)await fn()}
+  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
 }
@@ -709,6 +709,27 @@ async function checkDups(){const s=impState();const phones=[...new Set(s.rows.ma
   try{for(let i=0;i<phones.length;i+=150){const d=await Q(S.sb.from('leads').select('phone').in('phone',phones.slice(i,i+150)));d.forEach(x=>s.dups.add(x.phone))}}catch(e){toast(errMsg(e))}
   s.checking=false;render()}
 function distPlan(n,ids){const p={};if(!ids.length)return p;for(let i=0;i<n;i++){const id=ids[i%ids.length];p[id]=(p[id]||0)+1}return p}
+/* ================= automatic daily distribution (InstantDM sheet → inbox → agents at a fixed hour) ================= */
+async function loadAuto(){if(!isAdmin()){S.d.auto=null;return}
+  const [rules,inbox,runs]=await Promise.all([all(()=>S.sb.from('dist_rules').select('*')),all(()=>S.sb.from('lead_inbox').select('id,course,skipped').is('distributed_at',null)),Q(S.sb.from('dist_runs').select('*').order('at',{ascending:false}).limit(5))]);
+  S.d.auto={rules:Object.fromEntries((rules||[]).map(r=>[r.agent_id,r])),inbox:inbox||[],runs:runs||[]}}
+function autoCard(){const A=S.d.auto;if(!isAdmin()||!A)return '';const on=setting('auto_dist_on',false)===true;const hr=+setting('auto_dist_hour',14);
+  const ags=Object.values(S.profiles).filter(p=>p.active&&p.role!=='admin').sort((a,b)=>a.name.localeCompare(b.name));const cs=courseNames();
+  const wait={};A.inbox.forEach(x=>wait[x.course]=(wait[x.course]||0)+1);const stuck=A.inbox.filter(x=>x.skipped).length;
+  const h12=h=>h===0?'12 AM':h<12?h+' AM':h===12?'12 PM':(h-12)+' PM';
+  return `<div class="card" style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Automatic distribution · InstantDM sheet</h2>
+   <label class="row" style="gap:8px"><input type="checkbox" data-act="auto-on" ${on?'checked':''}> <b>${on?'ON':'OFF'}</b></label></div>
+   <div class="hint">New numbers from the InstantDM sheet wait here, then every day at <select class="inp" data-ch="auto-hour" style="width:auto;display:inline-block">${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===hr?'selected':''}>${h12(h)}</option>`).join('')}</select> (Cairo time) they are split between the agents ticked below, by course. Each number goes to whoever got the fewest in that run, then to whoever has the fewest uncalled leads. A daily limit stops an agent once reached.</div>
+   <div class="note ${A.inbox.length?'info':'good'}"><b class="num">${A.inbox.length}</b> waiting${A.inbox.length?' · '+Object.entries(wait).map(([c,n])=>esc(c)+' '+n).join(' · '):''}${stuck?` · <b>${stuck} with no agent for their course</b>`:''}</div>
+   <div class="tbl-wrap"><table><thead><tr><th>Gets numbers</th><th>Agent</th>${cs.map(c=>`<th>${esc(c)}</th>`).join('')}<th>Daily limit</th></tr></thead><tbody>
+   ${ags.map(a=>{const r=A.rules[a.id]||{courses:[],active:false,daily_cap:null};return `<tr><td><input type="checkbox" data-act="auto-ag" data-id="${a.id}" ${r.active?'checked':''} aria-label="Gets numbers"></td><td class="ar"><b>${esc(a.name)}</b></td>
+     ${cs.map(c=>`<td><input type="checkbox" data-act="auto-co" data-id="${a.id}" data-k="${esc(c)}" ${(r.courses||[]).includes(c)?'checked':''} aria-label="${esc(c)}"></td>`).join('')}
+     <td><input class="inp num" type="number" min="1" style="width:80px" data-ch="auto-cap" data-id="${a.id}" value="${r.daily_cap??''}" placeholder="No limit"></td></tr>`}).join('')}
+   </tbody></table></div>
+   <div class="row" style="justify-content:space-between"><span class="hint">${A.runs.length?'Last run: '+A.runs.map(r=>`${new Date(r.at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})} · ${r.given} given${r.auto?'':' (manual)'}`).join(' &nbsp;|&nbsp; '):'No run yet'}</span>
+   <button class="btn" data-act="auto-run" ${A.inbox.length?'':'disabled'}>Distribute the waiting numbers now</button></div></div>`}
+async function autoSave(id,patch){const cur=S.d.auto.rules[id]||{agent_id:id,courses:[],active:false,daily_cap:null};const row={agent_id:id,courses:cur.courses||[],active:!!cur.active,daily_cap:cur.daily_cap??null,...patch,updated_at:nowISO()};
+  if(await guard(()=>Q(S.sb.from('dist_rules').upsert([row])),'Saved ✓'))S.d.auto.rules[id]=row;render()}
 function importView(){
   const s=impState();const ag=myAgents();const seen=new Set();
   const rows=s.rows.map(r=>{let st='ok';if(!r.phone)st='bad';else if(seen.has(r.phone))st='dupfile';else if(s.dups.has(r.phone))st='dup';if(r.phone)seen.add(r.phone);return {...r,st}});
@@ -718,7 +739,7 @@ function importView(){
   const plan=distPlan(good.length,s.mode==='equal'?targets.map(a=>a.id):[s.agent||'none']);S._imp={good,plan};
   const issues=[nBad?plural(nBad,'invalid number'):'',nDup?nDup+' already in the system':'',nDupF?nDupF+' repeated in the sheet':''].filter(Boolean).join(' · ');
   const canGo=good.length&&s.platform&&s.course&&(s.mode==='one'?(s.agent||isAdmin()):targets.length)&&!s.busy&&!s.checking;
-  return `<div class="head"><div><h1>Import Leads</h1><div class="sub">Upload the Excel sheet from the ads (Name and Mobile Number) or paste it, pick the channel and course, then distribute.</div></div></div>
+  return autoCard()+`<div class="head"><div><h1>Import Leads</h1><div class="sub">Upload the Excel sheet from the ads (Name and Mobile Number) or paste it, pick the channel and course, then distribute.</div></div></div>
   <div class="grid2"><div class="card" style="display:flex;flex-direction:column;gap:12px"><h2>1. The sheet</h2>
    <div class="drop" id="drop"><p style="margin:0 0 8px">Drop the file here, or</p><label class="btn"><input type="file" id="imp-file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden>Choose an Excel or CSV file</label>${s.fileName?`<p style="margin:8px 0 0">${esc(s.fileName)}</p>`:''}</div>
    <div class="field"><label for="imp-text">…or paste from the sheet (first row = headers)</label><textarea class="inp" id="imp-text" data-in="imp" rows="6" placeholder="Name,Mobile Number&#10;Ahmed Samir,01012345678">${esc(s.text)}</textarea></div>
@@ -1878,6 +1899,8 @@ document.addEventListener('change',async e=>{
   else if(k==='gf.course'){S.gf.course=el.value;render()}
   else if(k.startsWith('resf.')){S.resf[k.slice(5)]=el.value;loadView()}
   else if(k.startsWith('imp.')){impState()[k.slice(4)]=el.value;render()}
+  else if(k==='auto-hour'){const v=+el.value;if(await guard(()=>Q(S.sb.from('settings').upsert([{key:'auto_dist_hour',value:v}])),'Saved ✓'))S.settings.auto_dist_hour=v;render()}
+  else if(k==='auto-cap'){const v=el.value?Math.max(1,+el.value):null;await autoSave(el.dataset.id,{daily_cap:v})}
   else if(k==='rf-date'){S.rf.date=el.value||today();loadView()}
   else if(k==='mt-finr'){S.mt.finRound=el.value;render()}
   else if(k==='mt-plan'){if(!el.value)return;const ok=await guard(()=>Q(S.sb.rpc('mentor_set_plan',{p_entry:+el.dataset.id,p_plan:el.value})),el.value==='inst'?'Installments · 3 slots ✓':'Cash · 1 slot ✓');await mtReloadPay()}
@@ -1937,6 +1960,10 @@ document.addEventListener('click',async e=>{
   else if(act==='imp-none'){impState().selected.clear();render()}
   else if(act==='imp-skip'){impState().skipDup=a.checked;render()}
   else if(act==='do-import')doImport();
+  else if(act==='auto-on'){const v=a.checked;if(await guard(()=>Q(S.sb.from('settings').upsert([{key:'auto_dist_on',value:v}])),v?'Automatic distribution is ON ✓':'Automatic distribution is OFF'))S.settings.auto_dist_on=v;render()}
+  else if(act==='auto-ag'){await autoSave(id,{active:a.checked})}
+  else if(act==='auto-co'){const cur=(S.d.auto.rules[id]||{}).courses||[];const k=a.dataset.k;await autoSave(id,{courses:a.checked?[...new Set([...cur,k])]:cur.filter(c=>c!==k)})}
+  else if(act==='auto-run'){if(!confirm('Give out all the waiting numbers now?'))return;a.disabled=true;const r=await guard(()=>Q(S.sb.rpc('distribute_inbox',{p_force:true})));if(r&&r.given!=null)toast(`Gave out ${r.given} · ${r.waiting} still waiting`);await loadAuto();render()}
   // reservations
   else if(act==='ab-rng'){const k=a.dataset.k,t=today(),d=new Date();S.ab.rk=k;
     if(!k){S.ab.from=S.ab.to=''}else if(k==='today'){S.ab.from=S.ab.to=t}else if(k==='yday'){S.ab.from=S.ab.to=addDays(t,-1)}else if(k==='7'){S.ab.from=addDays(t,-6);S.ab.to=t}
