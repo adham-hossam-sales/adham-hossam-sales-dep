@@ -12,6 +12,9 @@ const GOVS=['Cairo','Giza','Alexandria','Qalyubia','Dakahlia','Sharqia','Gharbia
 const GOV_AR={'القاهرة':'Cairo','القاهره':'Cairo','الجيزة':'Giza','الجيزه':'Giza','الإسكندرية':'Alexandria','الاسكندرية':'Alexandria','اسكندرية':'Alexandria','القليوبية':'Qalyubia','الدقهلية':'Dakahlia','الدقهليه':'Dakahlia','الشرقية':'Sharqia','الغربية':'Gharbia','المنوفية':'Monufia','البحيرة':'Beheira','كفر الشيخ':'Kafr El Sheikh','دمياط':'Damietta','بورسعيد':'Port Said','الإسماعيلية':'Ismailia','الاسماعيلية':'Ismailia','السويس':'Suez','الفيوم':'Faiyum','بني سويف':'Beni Suef','المنيا':'Minya','أسيوط':'Asyut','اسيوط':'Asyut','سوهاج':'Sohag','قنا':'Qena','الأقصر':'Luxor','الاقصر':'Luxor','أسوان':'Aswan','اسوان':'Aswan','البحر الأحمر':'Red Sea','الوادي الجديد':'New Valley','مطروح':'Matrouh','شمال سيناء':'North Sinai','جنوب سيناء':'South Sinai'};
 const ROLES={admin:'Admin',tl:'Team Leader',agent:'Agent',ops:'Rounds (Operations)',mentor:'Mentor',mentor_tl:'Team Leader Mentor',finance:'Finance'};
 const isMentorRole=r=>r==='mentor'||r==='mentor_tl';
+/* who can get calls: agents always; team leaders and mentors only when the admin ticked "Gets calls" on their account */
+const takesCalls=p=>!!p&&p.active!==false&&(p.role==='agent'||(['tl','mentor','mentor_tl'].includes(p.role)&&!!p.takes_calls));
+const asAgent=()=>!!S.me&&(S.me.role==='agent'||(isMentorRole(S.me.role)&&!!S.me.takes_calls));
 const RESULTS={passed:{t:'Passed',c:'green'},again:{t:'Come back again',c:'amber'},noshow:{t:'No-show',c:''},failed:{t:'Not a fit',c:'red'}};
 const ISTATUS={pending:{t:'Under review',c:'amber'},accepted:{t:'Accepted',c:'green'},rejected:{t:'Rejected',c:'red'}};
 const RSTATUS={Active:'green',Cancelled:'red',Refunded:'amber',Completed:'blue'};
@@ -102,7 +105,7 @@ function periodRange(p){p=p||S.period;const t=today();
   return [addDays(t,-(+p-1)),t];}
 const periodName=()=>PERIODS.find(p=>p[0]===S.period)[1];
 function genPassword(){const c='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';let s='';const a=new Uint32Array(10);crypto.getRandomValues(a);a.forEach(x=>s+=c[x%c.length]);return s}
-function myAgents(){const all=Object.values(S.profiles).filter(p=>p.active&&p.role==='agent');
+function myAgents(){const all=Object.values(S.profiles).filter(p=>p.active&&takesCalls(p));
   if(isAdmin())return all.sort((a,b)=>a.name.localeCompare(b.name));
   if(S.me.role==='tl')return all.filter(p=>p.tl_id===S.me.id).sort((a,b)=>a.name.localeCompare(b.name));
   return all.filter(p=>p.id===S.me.id);}
@@ -208,7 +211,8 @@ function view(){
   if(!S.sb||S.booting)return `<div class="center"><div class="card">${brandHead()}<p class="hint"><span class="spin"></span> Loading…</p></div></div>`;
   if(!S.me)return authView();
   const me=S.me;
-  const navs=me.role==='mentor'?[['mentoring','My Groups']]:me.role==='mentor_tl'?[['mentoring','Groups & Mentors']]:me.role==='ops'?[['rounds','Rounds']]:me.role==='finance'?[['refunds','Refunds']]:me.role==='agent'?[['leads','My Leads'],['reports','Daily Reports'],['reservations','My Reservations'],['refunds','My Refunds'],['dashboard','My Numbers'],['attendance','My Shifts']]:
+  const callNav=me.takes_calls?[['leads','My Leads'],['reservations','My Reservations'],['refunds','My Refunds']]:[];
+  const navs=me.role==='mentor'?[['mentoring','My Groups'],...callNav]:me.role==='mentor_tl'?[['mentoring','Groups & Mentors'],...callNav]:me.role==='ops'?[['rounds','Rounds']]:me.role==='finance'?[['refunds','Refunds']]:me.role==='agent'?[['leads','My Leads'],['reports','Daily Reports'],['reservations','My Reservations'],['refunds','My Refunds'],['dashboard','My Numbers'],['attendance','My Shifts']]:
     me.role==='tl'?[['dashboard','Dashboard'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['attendance','Shifts & Deductions']]:
     [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['mentoring','Mentors'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
   if(me.role!=='admin'&&me.role!=='ops'&&me.role!=='finance'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
@@ -231,7 +235,7 @@ function remBar(){const R=S.rem;if(!R||!R.n||R.hidden===R.sig)return '';
   return `<div class="rembar" role="alert"><b>⏰ ${plural(R.n,'call-back')} due now</b><span class="ar">${R.list.slice(0,3).map(l=>`${esc(l.name||l.phone)} (${l.status==='Call Later'?'call later':'follow-up'} ${esc(fuLabel(l))})`).join(' · ')}${R.n>3?' …':''}</span><div class="sp"></div>
    ${canAsk?'<button class="btn sm" data-act="rem-alerts">Turn on pop-up alerts</button>':''}<button class="btn sm pri" data-act="rem-open">Show them</button><button class="btn sm" data-act="rem-hide" aria-label="Hide until a new one is due">Hide</button></div>`}
 async function checkReminders(force){
-  if(!S.me||!S.sb||S.me.role==='ops'||S.me.role==='finance'||isMentorRole(S.me.role)||S.me.active===false)return;
+  if(!S.me||!S.sb||S.me.role==='ops'||S.me.role==='finance'||(isMentorRole(S.me.role)&&!S.me.takes_calls)||S.me.active===false)return;
   let list;try{list=await Q(S.sb.from('leads').select('id,name,phone,status,follow_up,follow_up_at').eq('agent_id',S.me.id).or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).limit(50))}catch(e){console.warn(e);return}
   const old=S.rem||{seen:new Set()};const seen=old.seen||new Set();const fresh=list.filter(l=>!seen.has(l.id+'|'+(l.follow_up_at||l.follow_up)));
   fresh.forEach(l=>seen.add(l.id+'|'+(l.follow_up_at||l.follow_up)));
@@ -258,7 +262,7 @@ function authView(){
   </div></div>`;
 }
 async function loadView(){
-  if(!S.me)return;if(isMentorRole(S.me.role))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops')S.view='rounds';if(S.me.role==='finance')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
+  if(!S.me)return;if(isMentorRole(S.me.role)&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops')S.view='rounds';if(S.me.role==='finance')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
   try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
@@ -332,14 +336,14 @@ function leadsQuery(sel,opts){
   return qb;
 }
 async function loadDue(agent){let q=S.sb.from('leads').select('*').or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).order('follow_up').limit(100);
-  if(S.me.role==='agent')q=q.eq('agent_id',S.me.id);else if(agent)q=agent==='none'?q.is('agent_id',null):q.eq('agent_id',agent);
+  if(asAgent())q=q.eq('agent_id',S.me.id);else if(agent)q=agent==='none'?q.is('agent_id',null):q.eq('agent_id',agent);
   const f=S.f;if(f.course)q=q.eq('course',f.course);if(f.platform)q=q.eq('platform',f.platform);return await Q(q)}
 async function loadLeads(){
   const f=S.f;const fu=f.tab==='fu'||f.tab==='later';let qb=leadsQuery('*',{count:'exact'});
   qb=fu?qb.order('follow_up',{ascending:true}).order('follow_up_at',{ascending:true,nullsFirst:true}):qb.order('created_at',{ascending:false});
   const [r,due]=await Promise.all([Q(qb.range(f.page*PAGE,f.page*PAGE+PAGE-1)),
     /* call-backs whose time has come show on top of the new calls, flagged, until someone calls them */
-    f.tab==='new'&&!f.page?loadDue(S.me.role==='agent'?null:f.agent):Promise.resolve([])]);
+    f.tab==='new'&&!f.page?loadDue(asAgent()?null:f.agent):Promise.resolve([])]);
   S.d.leads={rows:r.data,count:r.count,due};
 }
 
@@ -495,7 +499,7 @@ function leadsView(){
   const D=S.d.leads;const f=S.f;const mgr=isMgr();const t=today();
   const tabs=[['all','All (by period)'],['new','New calls'],['later','⏰ Call later'],['fu','Follow-ups'],['res','Reserved']];
   const count=D?D.count:0;const pages=Math.max(1,Math.ceil(count/PAGE));
-  return `<div class="head"><div><h1>${S.me.role==='agent'?'My Leads':S.me.role==='tl'?'Team Leads':'All Leads'}</h1><div class="sub">${D?plural(count,'lead'):'Loading…'}</div></div><div class="sp"></div>
+  return `<div class="head"><div><h1>${asAgent()?'My Leads':S.me.role==='tl'?'Team Leads':'All Leads'}</h1><div class="sub">${D?plural(count,'lead'):'Loading…'}</div></div><div class="sp"></div>
    <button class="btn pri" data-act="nc-open">+ New client</button>${mgr?`<button class="btn" data-act="leads-csv">Export CSV</button><a class="btn" href="#import">+ Import leads</a>`:''}</div>
   <div class="tabs">${tabs.map(([k,t])=>`<button data-act="tab" data-k="${k}" class="${f.tab===k?'on':''}">${t}</button>`).join('')}</div>
   <div class="row"><input class="inp" id="f-q" data-in="q" placeholder="Search by name or number…" value="${esc(f.q)}" style="flex:2;min-width:180px">
@@ -562,7 +566,7 @@ async function loadRefunds(){
   S.d.rr=await Q(S.sb.from('refund_requests').select('*').order('requested_at',{ascending:false}).limit(1000))||[];
 }
 function refundsView(){
-  const L=S.d.rr;const agent=S.me.role==='agent';const fin=S.me.role==='finance';
+  const L=S.d.rr;const agent=asAgent();const fin=S.me.role==='finance';
   const head=`<div class="head"><div><h1>${agent?'My refund requests':'Refunds'}</h1><div class="sub">${fin?'Refunds the team leader approved. Send the money, attach the screenshot and mark it paid.':'A refund is a request: the sales person opens it from the reservation → the team leader approves, rejects or turns it into a deferral → finance sends the money with the screenshot.'}</div></div></div>`;
   if(!L)return head+'<div class="card"><span class="spin"></span></div>';
   const by=s=>L.filter(q=>q.status===s);const sum=(a,k)=>a.reduce((t,q)=>t+(+q[k]||0),0);
@@ -801,7 +805,7 @@ async function loadAuto(){if(!isAdmin()){S.d.auto=null;return}
   const [rules,inbox,runs]=await Promise.all([all(()=>S.sb.from('dist_rules').select('*')),all(()=>S.sb.from('lead_inbox').select('id,course,skipped').is('distributed_at',null)),Q(S.sb.from('dist_runs').select('*').order('at',{ascending:false}).limit(5))]);
   S.d.auto={rules:Object.fromEntries((rules||[]).map(r=>[r.agent_id,r])),inbox:inbox||[],runs:runs||[]}}
 function autoCard(){const A=S.d.auto;if(!isAdmin()||!A)return '';const on=setting('auto_dist_on',false)===true;const hr=+setting('auto_dist_hour',14);
-  const ags=Object.values(S.profiles).filter(p=>p.active&&p.role!=='admin').sort((a,b)=>a.name.localeCompare(b.name));const cs=courseNames();
+  const ags=Object.values(S.profiles).filter(p=>p.active&&takesCalls(p)).sort((a,b)=>a.name.localeCompare(b.name));const cs=courseNames();
   const wait={};A.inbox.forEach(x=>wait[x.course]=(wait[x.course]||0)+1);const stuck=A.inbox.filter(x=>x.skipped).length;
   const h12=h=>h===0?'12 AM':h<12?h+' AM':h===12?'12 PM':(h-12)+' PM';
   return `<div class="card" style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Automatic distribution · InstantDM sheet</h2>
@@ -872,7 +876,7 @@ function resView(){
   const R0=S.d.res;const mgr=isMgr();const R=R0?(S.resf.due?R0.filter(r=>resBalance(r).over>0):R0):null;
   const active=R0?R0.filter(r=>!['Cancelled'].includes(r.status)):[];const rev=active.reduce((s,r)=>s+(+r.amount||0),0);const noGroup=active.filter(r=>!r.group_id&&r.status==='Active').length;
   const refunded=(R0||[]).reduce((s,r)=>s+(+r.refunded||0),0);const due=(R0||[]).map(resBalance).filter(b=>b.over>0);const dueSum=due.reduce((s,b)=>s+b.over,0);
-  return `<div class="head"><div><h1>${S.me.role==='agent'?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${R0&&R0.length?'<button class="btn" data-act="res-csv">Export CSV</button>':''}</div>
+  return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${R0&&R0.length?'<button class="btn" data-act="res-csv">Export CSV</button>':''}</div>
   <div class="kpis">${kpi('Reservations',active.filter(r=>r.status==='Active').length)}${kpi('Collected (net)',egp(rev))}${kpi('Avg per client',egp(active.length?rev/active.length:0))}${kpi('Refunded',egp(refunded))}${kpi('Refunds due (overpaid)',due.length,due.length?egp(dueSum):'',due.length>0)}${kpi('Not in a group yet',noGroup,'',noGroup>0)}</div>
   <div class="row"><select class="inp" data-ch="resf.status" id="rs-st"><option value="">All statuses</option>${Object.keys(RSTATUS).map(s=>`<option ${S.resf.status===s?'selected':''}>${s}</option>`).join('')}</select>
    ${mgr?`<select class="inp ar" data-ch="resf.agent" id="rs-ag"><option value="">All agents</option>${myAgents().map(a=>`<option value="${a.id}" ${S.resf.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}
@@ -1128,6 +1132,9 @@ const hasRounds=()=>!!S.me&&S.me.active!==false&&(S.me.role==='admin'||S.me.role
 const RST={'Active':{t:'Active',bg:'',bd:'transparent'},'Deferred in':{t:'Deferred in (from an earlier round)',bg:'#e0f9fb',bd:'#06b6d4'},
   'Deferred out':{t:'Deferred out (to a later round)',bg:'#ffedd5',bd:'#f97316'},'Withdrawn':{t:'Withdrawn',bg:'#fee2e2',bd:'#ef4444'},'Refunded':{t:'Refunded (money returned, stays listed)',bg:'#fdba74',bd:'#ea580c'},'Later start':{t:'Starts later (not counted in this round)',bg:'#dcfce7',bd:'#16a34a'}};
 const REGIONS=['Cairo','Alex','Online','Other'];
+/* the course of a round: what is saved on it, or guessed from its name for old rounds */
+const roundCourse=r=>r.course||(/graphic/i.test(r.name)?'Graphic Empire':/edit/i.test(r.name)?'Video Editing Course':/\bpr\b/i.test(r.name)?'PR Course':/google/i.test(r.name)?'Other':'Marketing Course');
+const RCOURSE_ORDER=['Marketing Course','Graphic Empire','Video Editing Course','PR Course'];
 const RCOLS=[['booked_on','Booked'],['ref','Code'],['name','Name'],['phone','Mobile'],['deposit','Paid'],['paid_more','Paid later · left'],['received_on','Paid to'],['agent','Agent'],['location','Group'],['plan','Plan'],['notes','Notes'],['email','Email'],['status','Status']];
 const rnum=n=>{const m=String(n||'').match(/\d+/);return m?+m[0]:0};
 const digits=s=>String(s||'').replace(/\D/g,'').slice(-10);
@@ -1178,14 +1185,17 @@ function roundsView(){
 }
 function roundsListView(D){
   const cnt={};D.ents.forEach(e=>{const c=cnt[e.round_id]=cnt[e.round_id]||{n:0,locs:new Set()};c.n++;c[e.status]=(c[e.status]||0)+1;{const pl=splitLoc(e.location).place;if(pl)c.locs.add(pl)}});
-  const list=D.rounds.filter(r=>!S.rd.region||r.region===S.rd.region);
+  const byReg=D.rounds.filter(r=>!S.rd.region||r.region===S.rd.region);
+  const courses=[...new Set(D.rounds.map(roundCourse))].sort((a,b)=>((RCOURSE_ORDER.indexOf(a)+1)||99)-((RCOURSE_ORDER.indexOf(b)+1)||99)||a.localeCompare(b));
+  const list=byReg.filter(r=>!S.rd.course||roundCourse(r)===S.rd.course);
   return `<div class="head"><div><h1>Rounds</h1><div class="sub">Private: only admins and people with Rounds access can open this page. Every reservation that is put in a group lands in its round here automatically.</div></div><div class="sp"></div>
    <button class="btn" data-act="rd-import">Import from Google Sheets</button><button class="btn pri" data-act="rd-new">+ New round</button></div>
-  <div class="tabs"><button data-act="rd-region" data-k="" class="${!S.rd.region?'on':''}">All</button>${REGIONS.map(g=>`<button data-act="rd-region" data-k="${g}" class="${S.rd.region===g?'on':''}">${g}</button>`).join('')}</div>
-  <div class="rgrid">${list.map(r=>{const c=cnt[r.id]||{n:0,locs:new Set()};const act=c.n-(c['Withdrawn']||0)-(c['Refunded']||0)-(c['Deferred out']||0)-(c['Later start']||0);
+  <div class="tabs"><button data-act="rd-course" data-k="" class="${!S.rd.course?'on':''}">All courses · ${byReg.length}</button>${courses.map(c=>`<button data-act="rd-course" data-k="${esc(c)}" class="${S.rd.course===c?'on':''}">${esc(c)} · ${byReg.filter(r=>roundCourse(r)===c).length}</button>`).join('')}</div>
+  <div class="tabs"><button data-act="rd-region" data-k="" class="${!S.rd.region?'on':''}">All places</button>${REGIONS.map(g=>`<button data-act="rd-region" data-k="${g}" class="${S.rd.region===g?'on':''}">${g}</button>`).join('')}</div>
+  ${(S.rd.course?[S.rd.course]:courses).map(cn=>{const lst=list.filter(r=>roundCourse(r)===cn);if(!lst.length)return '';return `<h2 style="margin:18px 0 10px">${esc(cn)} <span class="hint">· ${plural(lst.length,'round')}</span></h2><div class="rgrid">${lst.map(r=>{const c=cnt[r.id]||{n:0,locs:new Set()};const act=c.n-(c['Withdrawn']||0)-(c['Refunded']||0)-(c['Deferred out']||0)-(c['Later start']||0);
    return `<button class="card rcard" data-act="rd-open" data-id="${r.id}"><div class="row"><h2>${esc(r.name)}</h2><div class="sp"></div><span class="pill ${r.status==='Closed'?'':'green'}">${esc(r.status)}</span></div>
-    <div class="hint">${esc(r.region)}${r.course?' · '+esc(r.course):''} · ${c.locs.size} group${c.locs.size===1?'':'s'}</div>
-    <div class="rnums"><div><b>${act}</b><span>Attending</span></div><div><b>${c['Deferred in']||0}</b><span>Deferred in</span></div><div><b>${c['Deferred out']||0}</b><span>Deferred out</span></div><div><b>${c['Withdrawn']||0}</b><span>Withdrawn</span></div>${c['Refunded']?`<div style="color:#c2410c"><b>${c['Refunded']}</b><span>Refunded</span></div>`:''}</div></button>`}).join('')||'<div class="empty">No rounds yet. Create one, or put a reservation in a group and its round appears here.</div>'}</div>`;
+    <div class="hint">${esc(r.region)} · ${esc(roundCourse(r))} · ${c.locs.size} group${c.locs.size===1?'':'s'}</div>
+    <div class="rnums"><div><b>${act}</b><span>Attending</span></div><div><b>${c['Deferred in']||0}</b><span>Deferred in</span></div><div><b>${c['Deferred out']||0}</b><span>Deferred out</span></div><div><b>${c['Withdrawn']||0}</b><span>Withdrawn</span></div>${c['Refunded']?`<div style="color:#c2410c"><b>${c['Refunded']}</b><span>Refunded</span></div>`:''}</div></button>`}).join('')}</div>`}).join('')||'<div class="empty">No rounds yet. Create one, or put a reservation in a group and its round appears here.</div>'}`;
 }
 /* the agent's name without the phone number written next to it in the sheet */
 const agentName=e=>String(e.agent||'').replace(/[0-9٠-٩+\/\\-]+/g,' ').replace(/\s+/g,' ').trim()||'—';
@@ -1458,6 +1468,7 @@ async function roundsClick(act,a,id){
   if(act==='rd-clear'){S.rd.ag='';S.rd.st='';S.rd.q='';render();return}
   const D=S.d.rounds;
   if(act==='rd-region'){S.rd.region=a.dataset.k;render()}
+  else if(act==='rd-course'){S.rd.course=a.dataset.k;render()}
   else if(act==='rd-open'){S.rd={...S.rd,round:+id,tab:'all',q:'',st:''};loadView()}
   else if(act==='rd-back'){S.rd.round=null;loadView()}
   else if(act==='rd-tab'){S.rd.tab=a.dataset.k;render()}
@@ -1517,6 +1528,7 @@ function staffModal(id){
     <div class="field"><label for="s-salary">Monthly salary (EGP, optional)</label><input type="number" min="0" class="inp num" id="s-salary" value="${esc(p.salary??'')}"></div></div>
    <div class="field"><label for="s-notes">Notes</label><input class="inp ar" dir="auto" id="s-notes" value="${esc(p.notes||'')}"></div>
    <label class="check"><input type="checkbox" id="s-rounds" ${p.rounds_access?'checked':''}><span>Can open the <b>Rounds</b> sheets <span class="hint">(admins and "Rounds (Operations)" accounts always can)</span></span></label>
+   <label class="check"><input type="checkbox" id="s-calls" ${p.takes_calls?'checked':''}><span><b>Gets calls</b> — leads can be given to this person <span class="hint">(for Team Leaders, Mentors and Team Leader Mentors. Agents always get calls)</span></span></label>
    ${id&&!self?`<div class="card" style="background:var(--bg)"><h3 style="margin-bottom:8px">Access</h3>
     ${p.active?`<div class="row"><span>Account is <span class="pill green">Active</span> since ${fmtDay(p.start_date)}</span><div class="sp"></div><label class="hint" for="s-end">Last day</label><input type="date" class="inp" id="s-end" value="${today()}"><button class="btn bad sm" data-act="st-deactivate" data-id="${id}">Deactivate</button></div>`:
      `<div class="row"><span>Account is <span class="pill red">Deactivated</span> since ${fmtDay(p.end_date)}</span><div class="sp"></div><button class="btn good sm" data-act="st-activate" data-id="${id}">Reactivate</button></div>`}
@@ -1527,7 +1539,7 @@ async function createAccount(){
   const name=$('#s-name').value.trim(),email=$('#s-email').value.trim().toLowerCase(),pw=$('#s-pw').value.trim();
   if(!name||!email||pw.length<8){toast('Name, email and a password of 8+ characters are required');return}
   const phone=normPhone($('#s-phone').value)||$('#s-phone').value.trim()||null;
-  const prof={name,email,phone,role:$('#s-role').value,tl_id:$('#s-tl').value||null,start_date:$('#s-start').value||today(),salary:$('#s-salary').value===''?null:+$('#s-salary').value,notes:$('#s-notes').value.trim()||null,intern:!!S.modal.prefill?.intern,rounds_access:$('#s-rounds').checked};
+  const prof={name,email,phone,role:$('#s-role').value,tl_id:$('#s-tl').value||null,start_date:$('#s-start').value||today(),salary:$('#s-salary').value===''?null:+$('#s-salary').value,notes:$('#s-notes').value.trim()||null,intern:!!S.modal.prefill?.intern,rounds_access:$('#s-rounds').checked,takes_calls:$('#s-calls').checked};
   const btn=$('[data-act="st-save"]');if(btn)btn.disabled=true;
   try{
     const tmp=supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'sd-create-'+Date.now()}});
@@ -2106,7 +2118,7 @@ document.addEventListener('click',async e=>{
   else if(act==='copy-cred')copyText(S._cred||'');
   else if(act==='st-save'){const mid=S.modal?.id;if(!mid)return createAccount();
     const name=$('#s-name').value.trim();if(!name){toast('Name is required');return}
-    const v={name,phone:normPhone($('#s-phone').value)||$('#s-phone').value.trim()||null,tl_id:$('#s-tl').value||null,start_date:$('#s-start').value||today(),salary:$('#s-salary').value===''?null:+$('#s-salary').value,notes:$('#s-notes').value.trim()||null,rounds_access:$('#s-rounds').checked};
+    const v={name,phone:normPhone($('#s-phone').value)||$('#s-phone').value.trim()||null,tl_id:$('#s-tl').value||null,start_date:$('#s-start').value||today(),salary:$('#s-salary').value===''?null:+$('#s-salary').value,notes:$('#s-notes').value.trim()||null,rounds_access:$('#s-rounds').checked,takes_calls:$('#s-calls').checked};
     if(mid!==S.me.id)v.role=$('#s-role').value;
     if(await guard(()=>Q(S.sb.from('profiles').update(v).eq('id',mid)),'Saved ✓')){await loadRef();closeModal();render()}}
   else if(act==='st-deactivate'){const d=$('#s-end').value||today();if(await guard(()=>Q(S.sb.rpc('admin_set_active',{p_user:id,p_active:false,p_date:d})),'Account deactivated ✓')){await loadRef();closeModal();render()}}
