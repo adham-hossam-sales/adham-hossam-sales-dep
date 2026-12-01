@@ -10,7 +10,7 @@ const GR=Object.fromEntries(GROUPS);
 const LOST=['Wants a different course','Price is too high','Timing isn\'t right now','Place is too far','Already took a similar course','Just browsing / no real need','Other'];
 const GOVS=['Cairo','Giza','Alexandria','Qalyubia','Dakahlia','Sharqia','Gharbia','Monufia','Beheira','Kafr El Sheikh','Damietta','Port Said','Ismailia','Suez','Faiyum','Beni Suef','Minya','Asyut','Sohag','Qena','Luxor','Aswan','Red Sea','New Valley','Matrouh','North Sinai','South Sinai','Outside Egypt'];
 const GOV_AR={'القاهرة':'Cairo','القاهره':'Cairo','الجيزة':'Giza','الجيزه':'Giza','الإسكندرية':'Alexandria','الاسكندرية':'Alexandria','اسكندرية':'Alexandria','القليوبية':'Qalyubia','الدقهلية':'Dakahlia','الدقهليه':'Dakahlia','الشرقية':'Sharqia','الغربية':'Gharbia','المنوفية':'Monufia','البحيرة':'Beheira','كفر الشيخ':'Kafr El Sheikh','دمياط':'Damietta','بورسعيد':'Port Said','الإسماعيلية':'Ismailia','الاسماعيلية':'Ismailia','السويس':'Suez','الفيوم':'Faiyum','بني سويف':'Beni Suef','المنيا':'Minya','أسيوط':'Asyut','اسيوط':'Asyut','سوهاج':'Sohag','قنا':'Qena','الأقصر':'Luxor','الاقصر':'Luxor','أسوان':'Aswan','اسوان':'Aswan','البحر الأحمر':'Red Sea','الوادي الجديد':'New Valley','مطروح':'Matrouh','شمال سيناء':'North Sinai','جنوب سيناء':'South Sinai'};
-const ROLES={admin:'Admin',tl:'Team Leader',agent:'Agent',ops:'Rounds (Operations)',mentor:'Mentor',mentor_tl:'Team Leader Mentor'};
+const ROLES={admin:'Admin',tl:'Team Leader',agent:'Agent',ops:'Rounds (Operations)',mentor:'Mentor',mentor_tl:'Team Leader Mentor',finance:'Finance'};
 const isMentorRole=r=>r==='mentor'||r==='mentor_tl';
 const RESULTS={passed:{t:'Passed',c:'green'},again:{t:'Come back again',c:'amber'},noshow:{t:'No-show',c:''},failed:{t:'Not a fit',c:'red'}};
 const ISTATUS={pending:{t:'Under review',c:'amber'},accepted:{t:'Accepted',c:'green'},rejected:{t:'Rejected',c:'red'}};
@@ -172,7 +172,7 @@ async function enter(){
     if(!me){S.authMsg="This account doesn't have access to this system. Ask your admin to add you.";await S.sb.auth.signOut();S.booting=false;await checkAdmin();render();return}
     if(!me.active){S.authMsg='Your account has been deactivated. Contact your admin.';await S.sb.auth.signOut();S.booting=false;render();return}
     S.me=me;await loadRef();S.me=S.profiles[uid]||me;
-    const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
+    const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='finance'?'refunds':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
   }catch(e){console.error(e);S.authMsg=errMsg(e)}
   S.booting=false;render();loadView();checkReminders(true);
 }
@@ -208,10 +208,10 @@ function view(){
   if(!S.sb||S.booting)return `<div class="center"><div class="card">${brandHead()}<p class="hint"><span class="spin"></span> Loading…</p></div></div>`;
   if(!S.me)return authView();
   const me=S.me;
-  const navs=me.role==='mentor'?[['mentoring','My Groups']]:me.role==='mentor_tl'?[['mentoring','Groups & Mentors']]:me.role==='ops'?[['rounds','Rounds']]:me.role==='agent'?[['leads','My Leads'],['reports','Daily Reports'],['reservations','My Reservations'],['dashboard','My Numbers'],['attendance','My Shifts']]:
-    me.role==='tl'?[['dashboard','Dashboard'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['reports','Daily Reports'],['interns','Interviews'],['attendance','Shifts & Deductions']]:
-    [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['mentoring','Mentors'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
-  if(me.role!=='admin'&&me.role!=='ops'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
+  const navs=me.role==='mentor'?[['mentoring','My Groups']]:me.role==='mentor_tl'?[['mentoring','Groups & Mentors']]:me.role==='ops'?[['rounds','Rounds']]:me.role==='finance'?[['refunds','Refunds']]:me.role==='agent'?[['leads','My Leads'],['reports','Daily Reports'],['reservations','My Reservations'],['refunds','My Refunds'],['dashboard','My Numbers'],['attendance','My Shifts']]:
+    me.role==='tl'?[['dashboard','Dashboard'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['attendance','Shifts & Deductions']]:
+    [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['mentoring','Mentors'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
+  if(me.role!=='admin'&&me.role!=='ops'&&me.role!=='finance'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
   if(!navs.find(n=>n[0]===S.view))S.view=navs[0][0];
   const showPeriod=['dashboard','leads','reservations','insights'].includes(S.view)||(S.view==='reports'&&S.rf.tab==='sum');
   return `<div class="app">
@@ -222,7 +222,7 @@ function view(){
    <div class="top"><button class="btn sm menu-btn" data-act="menu" aria-label="Menu">☰</button>
     ${showPeriod?`<select class="inp" id="period" data-ch="period" aria-label="Period">${PERIODS.map(([k,t])=>`<option value="${k}" ${S.period===k?'selected':''}>${t}</option>`).join('')}</select>`:''}
     <div class="sp"></div>${S.loading?'<span class="spin" aria-label="Loading"></span>':''}<button class="btn sm" data-act="refresh">Refresh</button></div>
-   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView}[S.view]||dashView)()}</div>
+   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView,refunds:refundsView}[S.view]||dashView)()}</div>
   </div></div>`;
 }
 /* ===== reminders: the agent's own follow-ups / call-backs whose time has come ===== */
@@ -231,7 +231,7 @@ function remBar(){const R=S.rem;if(!R||!R.n||R.hidden===R.sig)return '';
   return `<div class="rembar" role="alert"><b>⏰ ${plural(R.n,'call-back')} due now</b><span class="ar">${R.list.slice(0,3).map(l=>`${esc(l.name||l.phone)} (${l.status==='Call Later'?'call later':'follow-up'} ${esc(fuLabel(l))})`).join(' · ')}${R.n>3?' …':''}</span><div class="sp"></div>
    ${canAsk?'<button class="btn sm" data-act="rem-alerts">Turn on pop-up alerts</button>':''}<button class="btn sm pri" data-act="rem-open">Show them</button><button class="btn sm" data-act="rem-hide" aria-label="Hide until a new one is due">Hide</button></div>`}
 async function checkReminders(force){
-  if(!S.me||!S.sb||S.me.role==='ops'||isMentorRole(S.me.role)||S.me.active===false)return;
+  if(!S.me||!S.sb||S.me.role==='ops'||S.me.role==='finance'||isMentorRole(S.me.role)||S.me.active===false)return;
   let list;try{list=await Q(S.sb.from('leads').select('id,name,phone,status,follow_up,follow_up_at').eq('agent_id',S.me.id).or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).limit(50))}catch(e){console.warn(e);return}
   const old=S.rem||{seen:new Set()};const seen=old.seen||new Set();const fresh=list.filter(l=>!seen.has(l.id+'|'+(l.follow_up_at||l.follow_up)));
   fresh.forEach(l=>seen.add(l.id+'|'+(l.follow_up_at||l.follow_up)));
@@ -258,8 +258,8 @@ function authView(){
   </div></div>`;
 }
 async function loadView(){
-  if(!S.me)return;if(isMentorRole(S.me.role))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops')S.view='rounds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
-  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring}[S.view];if(fn)await fn()}
+  if(!S.me)return;if(isMentorRole(S.me.role))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops')S.view='rounds';if(S.me.role==='finance')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
+  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
 }
@@ -547,22 +547,108 @@ async function payModal(resId,leadId,kind){
    <div class="field"><label for="py-note">Note</label><input class="inp ar" dir="auto" id="py-note"></div>
    ${proofInput('py-proof')}
   </div><div class="mf"><button class="btn pri" data-act="pay-save">Save payment</button><button class="btn" data-act="close">Cancel</button></div>`);return}
-  openModal(`${mhead('Refund · '+esc(r.code)+' · <span class="ar">'+esc(r.client_name||'')+'</span>')}<div class="mb">
-   <div class="hint">Course price ${b.price!=null?egp(b.price):'—'} · paid so far ${egp(b.paid)}${b.over?' · overpaid by '+egp(b.over):b.remain?' · remaining '+egp(b.remain):''}</div>
-   <div class="row"><div class="field"><label for="py-reason">Refund type</label><select class="inp" id="py-reason" data-act-ch="py-reason">${Object.entries(REFUND_TYPES).map(([k,t])=>`<option value="${k}" ${(kind==='overpaid'&&k==='overpaid')||(kind==='cancel'&&k==='cancelled')?'selected':''}>${t}</option>`).join('')}</select></div>
-    <div class="field" style="max-width:170px"><label for="py-amt">Amount to refund (EGP) <i>*</i></label><input type="number" min="1" class="inp num" id="py-amt" value="${esc(def)}"></div>
-    <div class="field" style="max-width:170px"><label for="py-date">Refund date</label><input type="date" class="inp" id="py-date" value="${today()}"></div></div>
-   <div class="field"><label for="py-why">Why does the client want a refund? <i>*</i></label><textarea class="inp ar" dir="auto" id="py-why" rows="2" placeholder="مثلاً: المواعيد مش مناسبة له / دفع مرتين بالغلط / سافر"></textarea></div>
-   <div class="card" style="background:var(--bg)"><h3 style="margin-bottom:10px">Where the money goes back</h3>
-    <div class="row"><div class="field"><label for="py-meth">Refund through</label><select class="inp" id="py-meth" data-act-ch="py-meth">${REFUND_METHODS.map(m=>`<option>${m}</option>`).join('')}</select></div>
-     <div class="field"><label for="py-phone" id="py-phone-l">Wallet / InstaPay number <i>*</i></label><input class="inp num" id="py-phone" value="${esc(r.phone||'')}" inputmode="tel"></div></div>
-    <div class="field" style="margin-top:8px"><label for="py-name">Name on that number / account <i>*</i></label><input class="inp ar" dir="auto" id="py-name" value="${esc(r.client_name&&!/^unknown$/i.test(r.client_name)?r.client_name:'')}" placeholder="The full name registered on the wallet or InstaPay"></div>
-    <div class="hint" style="margin-top:6px">The client's number is filled in. Change it if the money goes to a different number.</div></div>
-   <div class="field"><label for="py-note">Note (optional)</label><input class="inp ar" dir="auto" id="py-note" placeholder="e.g. transfer reference number"></div>
-   ${proofInput('py-proof','Refund transfer screenshot','Screenshot of the money sent back — image or PDF, up to 10 MB')}
-   <label class="row" style="gap:8px"><input type="checkbox" id="py-close" ${kind==='cancel'?'checked':''}> Mark the reservation as Refunded (the client is no longer booked)</label>
-  </div><div class="mf"><button class="btn bad" data-act="pay-save">Save refund</button><button class="btn" data-act="close">Cancel</button></div>`);
+  return refundReqModal(r,b,kind,leadId);
 }
+/* ================= refunds: request -> review -> finance pays ================= */
+const RR_ST={Requested:{t:'Waiting review',c:'amber'},Approved:{t:'Approved · waiting transfer',c:'accent'},Paid:{t:'Paid',c:'green'},Rejected:{t:'Rejected',c:'red'},Deferred:{t:'Deferred instead',c:'blue'},Cancelled:{t:'Withdrawn',c:''}};
+const RR_KIND={overpaid:'Paid more than the price',cancelled:'Cancelled the booking',other:'Other'};
+const isFin=()=>!!S.me&&(S.me.role==='finance'||isAdmin());
+const rrAgeH=iso=>iso?(Date.now()-new Date(iso).getTime())/36e5:0;
+const rrAge=iso=>{const h=rrAgeH(iso);return h<1?'just now':(h<24?Math.floor(h)+'h':Math.floor(h/24)+'d')+' ago'};
+const rrLate=q=>(q.status==='Requested'&&rrAgeH(q.requested_at)>48)||(q.status==='Approved'&&rrAgeH(q.reviewed_at)>72);
+const RR_TABS=[['review','Waiting review',q=>q.status==='Requested'],['pay','Waiting transfer',q=>q.status==='Approved'],['paid','Paid',q=>q.status==='Paid'],['closed','Rejected / deferred',q=>['Rejected','Deferred','Cancelled'].includes(q.status)],['all','All',()=>true]];
+async function loadRefunds(){
+  S.rr=S.rr||{};if(!S.rr.tab)S.rr.tab=S.me.role==='finance'?'pay':isMgr()?'review':'all';
+  S.d.rr=await Q(S.sb.from('refund_requests').select('*').order('requested_at',{ascending:false}).limit(1000))||[];
+}
+function refundsView(){
+  const L=S.d.rr;const agent=S.me.role==='agent';const fin=S.me.role==='finance';
+  const head=`<div class="head"><div><h1>${agent?'My refund requests':'Refunds'}</h1><div class="sub">${fin?'Refunds the team leader approved. Send the money, attach the screenshot and mark it paid.':'A refund is a request: the sales person opens it from the reservation → the team leader approves, rejects or turns it into a deferral → finance sends the money with the screenshot.'}</div></div></div>`;
+  if(!L)return head+'<div class="card"><span class="spin"></span></div>';
+  const by=s=>L.filter(q=>q.status===s);const sum=(a,k)=>a.reduce((t,q)=>t+(+q[k]||0),0);
+  const m0=today().slice(0,7);const paidM=L.filter(q=>q.status==='Paid'&&(q.pay_date||'').slice(0,7)===m0);const late=L.filter(rrLate);
+  const kp=`<div class="kpis">${kpi('Waiting review',by('Requested').length,egp(sum(by('Requested'),'requested_amount')),by('Requested').some(rrLate))}${kpi('Waiting transfer',by('Approved').length,egp(sum(by('Approved'),'amount')),by('Approved').some(rrLate))}${kpi('Paid this month',egp(sum(paidM,'amount')),paidM.length+' refunds')}${kpi('Late',late.length,'review > 2 days · transfer > 3 days',late.length>0)}</div>`;
+  const tabs=`<div class="tabs">${RR_TABS.map(([k,t,f])=>`<button data-act="rr-tab" data-k="${k}" class="${S.rr.tab===k?'on':''}">${t} · ${L.filter(f).length}</button>`).join('')}</div>`;
+  const f=(RR_TABS.find(t=>t[0]===S.rr.tab)||RR_TABS[4])[2];const rows=L.filter(f);
+  const act=q=>{const b=[];
+    if(q.status==='Requested'&&isMgr())b.push(`<button class="btn sm pri" data-act="rr-review" data-id="${q.id}">Review</button>`);
+    if(q.status==='Requested'&&(q.requested_by===S.me.id||isMgr()))b.push(`<button class="btn sm ghost" data-act="rr-cancel" data-id="${q.id}">Withdraw</button>`);
+    if(q.status==='Approved'&&isFin())b.push(`<button class="btn sm pri" data-act="rr-pay" data-id="${q.id}">Mark as paid</button>`);
+    if(q.status==='Paid'&&q.proof_path)b.push(`<button class="btn sm" data-act="proof-view" data-p="${esc(q.proof_path)}">📎 Screenshot</button>`);
+    return b.join(' ')};
+  const tbl=`<div class="tbl-wrap"><table class="cards"><thead><tr><th>Opened</th><th>Contract</th><th>Client</th>${agent?'':'<th>Sales</th>'}<th>Type</th><th>Paid</th><th>Asked</th><th>Rules say</th><th>Approved</th><th>Send to</th><th>Status</th><th></th></tr></thead><tbody>
+   ${rows.map(q=>`<tr class="click" data-act="rr-open" data-id="${q.id}"><td data-l="Opened">${fmtWhen(q.requested_at)}<span class="s">${rrAge(q.status==='Approved'?q.reviewed_at:q.requested_at)}</span></td><td data-l="Contract" class="num">${esc(q.res_code||'')}</td><td data-l="Client" class="ar" dir="auto">${esc(q.client_name||'')}<span class="s num">${esc(q.client_phone||'')}</span></td>${agent?'':`<td data-l="Sales" class="ar">${esc(pname(q.agent_id))}</td>`}
+    <td data-l="Type">${esc(RR_KIND[q.kind]||q.kind)}</td><td data-l="Paid" class="n">${egp(q.paid_snapshot)}</td><td data-l="Asked" class="n">${egp(q.requested_amount)}</td><td data-l="Rules say" class="n">${egp(q.suggested)}</td><td data-l="Approved" class="n">${q.amount!=null?'<b>'+egp(q.amount)+'</b>':'—'}</td>
+    <td data-l="Send to">${esc(q.method||'')}<span class="s num">${esc(q.wallet_phone||'')}</span><span class="s ar">${esc(q.wallet_name||'')}</span></td>
+    <td data-l="Status"><span class="pill ${RR_ST[q.status].c}">${RR_ST[q.status].t}</span>${rrLate(q)?' <span class="pill red">Late</span>':''}${q.status==='Paid'?`<span class="s">QuickBooks: ${q.qb_status==='synced'?'✓ '+esc(q.qb_ref||''):'not linked yet'}</span>`:''}</td><td>${act(q)}</td></tr>`).join('')||`<tr><td colspan="12" class="empty">${S.rr.tab==='pay'?'Nothing waiting for a transfer':S.rr.tab==='review'?'No requests waiting for review':'Nothing here'}</td></tr>`}
+  </tbody></table></div>`;
+  let why='';if(!agent){const real=L.filter(q=>q.status!=='Cancelled');const ag={};real.forEach(q=>{const k=pname(q.agent_id)||'—';const o=ag[k]||(ag[k]={n:0,paid:0,amt:0});o.n++;if(q.status==='Paid'){o.paid++;o.amt+=+q.amount||0}});
+    const kc={};real.forEach(q=>kc[q.kind]=(kc[q.kind]||0)+1);
+    why=real.length?`<div class="row" style="align-items:flex-start;gap:14px;margin-top:14px"><div class="card" style="flex:1;min-width:260px;padding:0"><div style="padding:14px 16px 6px"><h3>Requests by sales person</h3></div><table><thead><tr><th>Sales</th><th class="num">Requests</th><th class="num">Paid</th><th class="num">Refunded</th></tr></thead><tbody>${Object.entries(ag).sort((a,b)=>b[1].n-a[1].n).map(([k,o])=>`<tr><td class="ar">${esc(k)}</td><td class="num">${o.n}</td><td class="num">${o.paid}</td><td class="num">${egp(o.amt)}</td></tr>`).join('')}</tbody></table></div>
+     <div class="card" style="flex:1;min-width:220px;padding:0"><div style="padding:14px 16px 6px"><h3>By type</h3></div><table><tbody>${Object.entries(kc).map(([k,n])=>`<tr><td>${esc(RR_KIND[k]||k)}</td><td class="num">${n}</td></tr>`).join('')}</tbody></table></div></div>`:''}
+  return head+kp+tabs+tbl+why;
+}
+async function refundReqModal(r,b,kind,leadId){
+  const k=kind==='overpaid'?'overpaid':'cancelled';
+  let sug=0;try{sug=+(await Q(S.sb.rpc('refund_suggest',{p_res:r.id,p_kind:k})))||0}catch(_){}
+  S.modal={type:'rr',res:r,leadId,sug};
+  openModal(`${mhead('Refund request · '+esc(r.code)+' · <span class="ar">'+esc(r.client_name||'')+'</span>')}<div class="mb">
+   <div class="card" style="background:var(--bg);font-size:13px">This only <b>opens a request</b>. Your team leader reviews it, then finance sends the money and attaches the screenshot. Nothing is refunded yet.</div>
+   <div class="hint">Course price ${b.price!=null?egp(b.price):'—'} · paid so far ${egp(b.paid)}${b.over?' · overpaid by '+egp(b.over):''}</div>
+   <div class="row"><div class="field"><label for="rr-kind">Refund type</label><select class="inp" id="rr-kind" data-act-ch="rr-kind">${Object.entries(RR_KIND).map(([v,t])=>`<option value="${v}" ${v===k?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="field" style="max-width:190px"><label for="rr-amt">Amount the client asks for (EGP) <i>*</i></label><input type="number" min="1" class="inp num" id="rr-amt" value="${esc(sug||'')}"><div class="hint" id="rr-sug">The rules say ${egp(sug)}</div></div></div>
+   <div class="field"><label for="rr-why">Why does the client want a refund? <i>*</i></label><textarea class="inp ar" dir="auto" id="rr-why" rows="2" placeholder="مثلاً: المواعيد مش مناسبة له / دفع مرتين بالغلط / سافر"></textarea></div>
+   <div class="card" style="background:var(--bg)"><h3 style="margin-bottom:10px">Where the money goes back</h3>
+    <div class="row"><div class="field"><label for="rr-meth">Refund through</label><select class="inp" id="rr-meth">${REFUND_METHODS.map(m=>`<option>${m}</option>`).join('')}</select></div>
+     <div class="field"><label for="rr-phone">Wallet / InstaPay number <i>*</i></label><input class="inp num" id="rr-phone" value="${esc(r.phone||'')}" inputmode="tel"></div></div>
+    <div class="field" style="margin-top:8px"><label for="rr-name">Name on that number / account <i>*</i></label><input class="inp ar" dir="auto" id="rr-name" value="${esc(r.client_name&&!/^unknown$/i.test(r.client_name)?r.client_name:'')}" placeholder="The full name registered on the wallet or InstaPay"></div></div>
+   <div class="hint">Before you send it: did you offer the client to <b>defer to the next round</b> instead?</div>
+  </div><div class="mf"><button class="btn bad" data-act="rr-save">Send refund request</button><button class="btn" data-act="close">Cancel</button></div>`);
+}
+async function rrKindChange(v){const m=S.modal;if(!m||m.type!=='rr')return;let sug=0;try{sug=+(await Q(S.sb.rpc('refund_suggest',{p_res:m.res.id,p_kind:v})))||0}catch(_){}m.sug=sug;const e=$('#rr-sug');if(e)e.textContent='The rules say '+egp(sug);const a=$('#rr-amt');if(a)a.value=sug||''}
+const rrById=id=>(S.d.rr||[]).find(q=>q.id===+id);
+function rrInfo(q){const row=(t,v)=>v?`<tr><td class="hint" style="width:150px">${t}</td><td>${v}</td></tr>`:'';
+  return `<table style="font-size:13px"><tbody>${row('Contract',`<span class="num">${esc(q.res_code||'')}</span> · ${esc(q.course||'')}`)}${row('Client',`<span class="ar">${esc(q.client_name||'')}</span> <span class="num">${esc(q.client_phone||'')}</span>`)}${row('Sales',`<span class="ar">${esc(pname(q.agent_id))}</span>`)}
+   ${row('Type',esc(RR_KIND[q.kind]||q.kind))}${row('Why',`<span class="ar" dir="auto">${esc(q.why||'')}</span>`)}${row('Paid when asked',egp(q.paid_snapshot)+(q.price_snapshot!=null?' of '+egp(q.price_snapshot):''))}
+   ${row('Asked',egp(q.requested_amount))}${row('Rules say',egp(q.suggested))}${q.amount!=null?row('Approved','<b>'+egp(q.amount)+'</b>'):''}
+   ${row('Send to',`${esc(q.method||'')} · <b class="num">${esc(q.wallet_phone||'')}</b> · <span class="ar">${esc(q.wallet_name||'')}</span>`)}
+   ${row('Opened',`${fmtWhen(q.requested_at)} by <span class="ar">${esc(pname(q.requested_by))}</span>`)}
+   ${q.reviewed_at?row(q.status==='Cancelled'?'Withdrawn':'Reviewed',`${fmtWhen(q.reviewed_at)} by <span class="ar">${esc(pname(q.reviewed_by))}</span>${q.review_note?` — <span class="ar" dir="auto">${esc(q.review_note)}</span>`:''}`):''}
+   ${q.paid_at?row('Paid',`${fmtDay(q.pay_date)} · ${esc(q.paid_method||'')} by <span class="ar">${esc(pname(q.paid_by))}</span>${q.pay_note?` — ${esc(q.pay_note)}`:''} ${q.proof_path?`<button class="btn sm" data-act="proof-view" data-p="${esc(q.proof_path)}">📎 Screenshot</button>`:''}`):''}
+   ${q.status==='Paid'?row('QuickBooks',q.qb_status==='synced'?'✓ '+esc(q.qb_ref||''):'Not linked yet'):''}
+   ${row('Status',`<span class="pill ${RR_ST[q.status].c}">${RR_ST[q.status].t}</span>${rrLate(q)?' <span class="pill red">Late</span>':''}`)}</tbody></table>`}
+function rrReviewModal(q){S.modal={type:'rrr',id:q.id};
+  openModal(`${mhead('Review refund · '+esc(q.res_code||''))}<div class="mb">${rrInfo(q)}
+   <div class="row"><div class="field" style="max-width:200px"><label for="rv-amt">Amount to refund (EGP)</label><input type="number" min="1" class="inp num" id="rv-amt" value="${esc(q.suggested||q.requested_amount)}"><div class="hint">Rules say ${egp(q.suggested)} · asked ${egp(q.requested_amount)}</div></div></div>
+   <div class="field"><label for="rv-note">Note</label><textarea class="inp ar" dir="auto" id="rv-note" rows="2" placeholder="Needed if you reject, defer, or approve a different amount than the rules"></textarea></div>
+   <div class="hint"><b>Defer instead</b> = the client agreed to move to a later round. After you click it, move them in Rounds.</div>
+  </div><div class="mf"><button class="btn pri" data-act="rr-approve" data-id="${q.id}">Approve</button><button class="btn" data-act="rr-defer" data-id="${q.id}">Defer instead</button><button class="btn bad" data-act="rr-reject" data-id="${q.id}">Reject</button><button class="btn ghost" data-act="close">Close</button></div>`,true)}
+function rrPayModal(q){S.modal={type:'rrp',id:q.id};
+  openModal(`${mhead('Send refund · '+esc(q.res_code||''))}<div class="mb">
+   <div class="card" style="background:var(--bg)"><div style="font-size:22px;font-weight:700">${egp(q.amount)}</div><div>to <b class="num">${esc(q.wallet_phone||'')}</b> · ${esc(q.method||'')}</div><div class="ar" dir="auto">${esc(q.wallet_name||'')}</div></div>
+   ${rrInfo(q)}
+   <div class="row"><div class="field"><label for="rp-meth">Sent through</label><select class="inp" id="rp-meth">${REFUND_METHODS.map(m=>`<option ${m===q.method?'selected':''}>${m}</option>`).join('')}</select></div>
+    <div class="field"><label for="rp-date">Transfer date</label><input type="date" class="inp" id="rp-date" value="${today()}"></div></div>
+   ${proofInput('rr-proof','Transfer screenshot <i>*</i>','Required — image or PDF, up to 10 MB')}
+   <div class="field"><label for="rp-note">Note</label><input class="inp" id="rp-note" placeholder="e.g. transfer reference number"></div>
+  </div><div class="mf"><button class="btn pri" data-act="rr-pay-save" data-id="${q.id}">Mark as paid</button><button class="btn" data-act="close">Cancel</button></div>`,true)}
+async function rrReload(){closeModal();if(S.view==='refunds')await loadRefunds();else if(S.view==='reservations')await loadRes();render()}
+async function rrAct(act,a,id){
+  if(act==='rr-tab'){S.rr.tab=a.dataset.k;render();return}
+  if(act==='rr-open'){const q=rrById(id);if(!q)return;S.modal={type:'rro'};openModal(`${mhead('Refund request · '+esc(q.res_code||''))}<div class="mb">${rrInfo(q)}</div><div class="mf">${q.status==='Requested'&&isMgr()?`<button class="btn pri" data-act="rr-review" data-id="${q.id}">Review</button>`:''}${q.status==='Approved'&&isFin()?`<button class="btn pri" data-act="rr-pay" data-id="${q.id}">Mark as paid</button>`:''}<button class="btn" data-act="close">Close</button></div>`,true);return}
+  if(act==='rr-review'){const q=rrById(id);if(q)rrReviewModal(q);return}
+  if(act==='rr-pay'){const q=rrById(id);if(q)rrPayModal(q);return}
+  if(act==='rr-save'){const m=S.modal;const amt=+$('#rr-amt').value;const why=$('#rr-why').value.trim(),ph=$('#rr-phone').value.trim(),nm=$('#rr-name').value.trim();
+    if(!(amt>0)){toast('Enter the amount');return}if(!why){toast('Write why the client wants a refund');return}if(!ph||!nm){toast('Write the number and the name the money goes back to');return}
+    a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_request',{p_res:m.res.id,p_kind:$('#rr-kind').value,p_amount:amt,p_why:why,p_method:$('#rr-meth').value,p_phone:normPhone(ph)||ph,p_name:nm})),'Refund request sent to your team leader ✓');a.disabled=false;if(ok)await rrReload();return}
+  if(act==='rr-approve'||act==='rr-reject'||act==='rr-defer'){const amt=+$('#rv-amt').value;const note=$('#rv-note').value.trim();
+    if(act!=='rr-approve'&&!note){toast('Write a note');return}
+    a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_review',{p_id:+id,p_action:act.slice(3),p_amount:act==='rr-approve'?amt:null,p_note:note||null})),act==='rr-approve'?'Approved ✓ Finance will send it':act==='rr-defer'?'Marked as deferred ✓ Move the client in Rounds':'Rejected');a.disabled=false;if(ok)await rrReload();return}
+  if(act==='rr-pay-save'){const el=$('#rr-proof');if(!el||!el.files||!el.files[0]){toast('Attach the transfer screenshot');return}
+    a.disabled=true;const ok=await guard(async()=>{const path=await uploadProof('rr-proof','refund');await Q(S.sb.rpc('refund_pay',{p_id:+id,p_method:$('#rp-meth').value,p_date:$('#rp-date').value||today(),p_proof:path,p_note:$('#rp-note').value.trim()||null}))},'Refund marked as paid ✓');a.disabled=false;if(ok)await rrReload();return}
+  if(act==='rr-cancel'){if(!confirm('Withdraw this refund request?'))return;const ok=await guard(()=>Q(S.sb.rpc('refund_cancel',{p_id:+id})),'Request withdrawn');if(ok)await rrReload();return}
+}
+
 async function savePay(){
   const m=S.modal;const amt=+$('#py-amt').value;if(!(amt>0)){toast('Enter an amount');return}
   const refund=m.kind!=='payment';const reason=refund?$('#py-reason').value:null;const b=resBalance(m.res);
@@ -590,6 +676,7 @@ function eventLine(e){
   else if(e.type==='reserved')body=`<b>Reserved</b> ${esc(d.course||'')}${d.group_id?' · '+esc(groupName(d.group_id)):''} · ${egp(d.amount)} (${esc(d.payment||'')}, ${esc(d.method||'')}) · <span class="num">${esc(d.code||'')}</span>`;
   else if(e.type==='payment')body=`<b>Payment</b> ${egp(d.amount)} · ${esc(d.method||'')} · <span class="num">${esc(d.code||'')}</span>${e.comment?`<div class="ar" dir="auto">${esc(e.comment)}</div>`:''}`;
   else if(e.type==='refund')body=`<b style="color:var(--bad)">Refund</b> ${egp(d.amount)} · ${esc({overpaid:'paid more than the price',cancelled:'cancelled',other:'other'}[d.reason]||d.reason||'')} · ${esc(d.method||'')}${d.refund_phone?` to <span class="num">${esc(d.refund_phone)}</span>`:''}${d.refund_name?` (<span class="ar">${esc(d.refund_name)}</span>)`:''} · <span class="num">${esc(d.code||'')}</span>${d.closed?' · reservation closed':''}${d.refund_why?`<div class="ar" dir="auto"><b>Why:</b> ${esc(d.refund_why)}</div>`:''}${e.comment?`<div class="ar" dir="auto">${esc(e.comment)}</div>`:''}`;
+  else if(e.type==='refund_req')body=`<b style="color:var(--bad)">Refund request</b> · ${esc(RR_ST[d.step]?.t||d.step||'')} · ${egp(d.amount)} · <span class="num">${esc(d.code||'')}</span>${d.why?`<div class="ar" dir="auto"><b>Why:</b> ${esc(d.why)}</div>`:''}${e.comment?`<div class="ar" dir="auto">${esc(e.comment)}</div>`:''}`;
   else if(e.type==='group_joined')body=`<b>Joined group</b> ${esc(groupName(d.group_id))}`;
   else if(e.type==='edited')body=`Details updated${e.comment?': '+esc(e.comment):''}`;
   else body=`${esc(e.type)}${e.comment?`<div class="ar" dir="auto">${esc(e.comment)}</div>`:''}`;
@@ -778,6 +865,7 @@ async function readFile(file){
 /* ================= reservations ================= */
 async function loadRes(){
   const [from,to]=periodRange();
+  S.d.rrOpen={};try{(await Q(S.sb.from('refund_requests').select('id,reservation_id,status').in('status',['Requested','Approved']))||[]).forEach(x=>S.d.rrOpen[x.reservation_id]=x)}catch(_){}
   S.d.res=await all(()=>{let q=S.sb.from('reservations').select('*').gte('res_date',from).lte('res_date',to).order('created_at',{ascending:false});if(S.resf.status)q=q.eq('status',S.resf.status);if(S.resf.agent)q=q.eq('agent_id',S.resf.agent);return q});
 }
 function resView(){
@@ -793,8 +881,8 @@ function resView(){
   ${R?R.map(r=>`<tr class="click" data-act="${r.lead_id?'client':'noop'}" data-id="${r.lead_id||''}"><td data-l="Contract" class="num">${esc(r.code)}</td><td data-l="Client"><div><b class="ar">${esc(r.client_name||'—')}</b><span class="s num">${esc(r.phone||'')}</span></div></td>${mgr?`<td data-l="Agent" class="ar">${esc(pname(r.agent_id))}</td>`:''}
    <td data-l="Course">${esc(r.course||'—')}</td><td data-l="Group">${r.group_id?esc(groupName(r.group_id)):r.round_name?`${esc(r.round_name)} · <span class="pill amber">Group not chosen</span>`:'<span class="pill amber">No group yet</span>'}</td><td data-l="Attendance">${esc(r.attendance||'—')}</td>
    <td data-l="Price" class="n">${r.price!=null?egp(r.price):'—'}</td><td data-l="Paid (net)" class="n"><b>${egp(r.amount)}</b></td><td data-l="Refunded" class="n">${+r.refunded?egp(r.refunded):'—'}</td><td data-l="Balance">${balancePill(r)}</td><td data-l="Date" class="num">${fmtDay(r.res_date)}</td>
-   <td data-l="Status">${mgr?`<select class="inp" data-act="noop" data-ch="res-status" data-id="${r.id}" aria-label="Status">${Object.keys(RSTATUS).map(s=>`<option ${r.status===s?'selected':''}>${s}</option>`).join('')}</select>`:`<span class="pill ${RSTATUS[r.status]||''}">${esc(r.status)}</span>`}</td><td>${(()=>{const b=resBalance(r);return !b.closed&&b.paid>0?`<button class="btn sm bad" data-act="refund" data-id="${r.id}" data-l="${r.lead_id||''}" data-k="refund">Refund</button>`:''})()}</td></tr>`).join('')||'<tr><td colspan="13" class="empty">No reservations here</td></tr>':'<tr><td colspan="13" class="empty"><span class="spin"></span></td></tr>'}
-  </tbody></table></div><div class="hint">Click Refund on any reservation, or open the client to see all their payments. A client who paid more than the course price shows "Refund due".</div>`;
+   <td data-l="Status">${mgr?`<select class="inp" data-act="noop" data-ch="res-status" data-id="${r.id}" aria-label="Status">${Object.keys(RSTATUS).map(s=>`<option ${r.status===s?'selected':''}>${s}</option>`).join('')}</select>`:`<span class="pill ${RSTATUS[r.status]||''}">${esc(r.status)}</span>`}</td><td>${(()=>{const b=resBalance(r);const o=(S.d.rrOpen||{})[r.id];if(o)return `<a href="#refunds" class="pill ${RR_ST[o.status].c}">${RR_ST[o.status].t}</a>`;return !b.closed&&b.paid>0?`<button class="btn sm bad" data-act="refund" data-id="${r.id}" data-l="${r.lead_id||''}" data-k="refund">Request refund</button>`:''})()}</td></tr>`).join('')||'<tr><td colspan="13" class="empty">No reservations here</td></tr>':'<tr><td colspan="13" class="empty"><span class="spin"></span></td></tr>'}
+  </tbody></table></div><div class="hint">Click "Request refund" on a reservation to open a refund request (your team leader reviews it, then finance pays it). Open the client to see all their payments. A client who paid more than the course price shows "Refund due".</div>`;
 }
 
 /* ================= groups ================= */
@@ -1824,6 +1912,10 @@ function settingsView(){
     <div class="row"><div class="field"><label for="br-name">System name</label><input class="inp" id="br-name" data-in="brand" value="${esc(bd.name)}"></div><div class="field"><label for="br-sub">Line under the name</label><input class="inp" id="br-sub" data-in="brand" value="${esc(bd.sub)}"></div></div>
     <div class="row"><label class="btn sm"><input type="file" id="br-logo" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>Upload a new logo</label><button class="btn sm ghost" data-act="br-default">Use the default logo</button><span class="hint">PNG with a transparent background looks best.</span></div>
     <div class="sv-row"><button class="btn pri" data-act="br-save">Save branding</button><span class="pill amber sv-flag">Not saved yet</span></div></div></div></div>
+  <div class="card" data-sv><h2>Refund rules</h2><div class="hint" style="margin-bottom:10px">The system suggests the refund amount with these rules. The reviewer can change it, but has to write why.</div>
+   <div class="row"><div class="field" style="max-width:260px"><label for="rf-keep">Kept from what they paid, before the round starts (EGP)</label><input type="number" min="0" class="inp num" id="rf-keep" data-in="sv" value="${esc((S.settings.refund_rules||{}).keep_before_start??0)}"></div>
+    <div class="field" style="max-width:260px"><label for="rf-pct">Refunded after the round starts (% of what they paid)</label><input type="number" min="0" max="100" class="inp num" id="rf-pct" data-in="sv" value="${esc((S.settings.refund_rules||{}).pct_after_start??100)}"></div></div>
+   <div class="sv-row"><button class="btn pri" data-act="sv" data-k="refund_rules">Save refund rules</button><span class="pill amber sv-flag">Not saved yet</span></div></div>
   <div class="card" style="padding:0"><div style="padding:16px 16px 8px" class="row"><h2>Courses & prices</h2><div class="sp"></div><button class="btn sm" data-act="course-new">+ Add course</button></div>
    <div style="overflow-x:auto"><table><thead><tr><th>Course</th><th>Cash price</th><th>Installments price</th><th>Price today</th><th>Active</th><th></th></tr></thead><tbody>
    ${S.courses.map(c=>`<tr data-sv><td><input class="inp" id="co-n-${c.id}" value="${esc(c.name)}"></td><td><input class="inp num" type="number" min="0" id="co-p-${c.id}" value="${esc(c.cash_price??c.price??'')}" style="width:110px" aria-label="Cash price"></td><td><input class="inp num" type="number" min="0" id="co-i-${c.id}" value="${esc(c.inst_price??'')}" style="width:110px" aria-label="Installments price"></td><td style="font-size:12px">${offerFor(c.name)?`<span class="pill green">Offer</span> ${esc(offerFor(c.name).title||'')}`:'<span class="hint">Normal price</span>'}</td><td><input type="checkbox" id="co-a-${c.id}" ${c.active?'checked':''} aria-label="Active"></td><td><button class="btn sm pri" data-act="course-save" data-id="${c.id}">Save</button> <span class="pill amber sv-flag">Not saved</span></td></tr>`).join('')}
@@ -1886,6 +1978,7 @@ document.addEventListener('change',async e=>{
   if(el.dataset.actCh==='lg-type'){$('#lg-ded').value=el.selectedOptions[0].dataset.ded||0;return}
   if(el.dataset.actCh==='py-meth'){const l=$('#py-phone-l');if(l)l.innerHTML=el.value==='Bank transfer'?'Account / IBAN number <i>*</i>':el.value==='Cash'?'Phone number (optional)':el.value==='InstaPay'?'InstaPay number or address <i>*</i>':'Wallet number <i>*</i>';return}
   if(el.dataset.actCh==='r-group'){const m=el.selectedOptions[0]&&el.selectedOptions[0].dataset.mode;if(m)$('#r-att').value=m;return}
+  if(el.dataset.actCh==='rr-kind'){await rrKindChange(el.value);return}
   if(el.dataset.actCh==='py-reason'){const b=resBalance(S.modal.res);if(el.value==='overpaid'){$('#py-amt').value=b.over||'';$('#py-close').checked=false}else if(el.value==='cancelled'){$('#py-amt').value=b.paid||'';$('#py-close').checked=true}return}
   if(el.dataset.actCh==='r-course'){$('#r-group').innerHTML=groupOptions(el.value,true);updResPrice();return}
   if(el.dataset.actCh==='r-plan'){updResPrice();return}
@@ -1981,6 +2074,7 @@ document.addEventListener('click',async e=>{
   else if(act==='pay-add'){e.stopPropagation();payModal(id,a.dataset.l,'payment')}
   else if(act==='refund'){e.stopPropagation();payModal(id,a.dataset.l,a.dataset.k)}
   else if(act==='pay-save'){a.disabled=true;await savePay();a.disabled=false}
+  else if(act.startsWith('rr-')){e.stopPropagation();await rrAct(act,a,id)}
   else if(act==='proof-view'){e.stopPropagation();openProof(a.dataset.p)}
   else if(act==='proof-attach'){e.stopPropagation();proofAttachModal(a.dataset.t,a.dataset.id)}
   else if(act==='proof-attach-save'){a.disabled=true;await saveProofAttach();a.disabled=false}
@@ -2055,6 +2149,7 @@ document.addEventListener('click',async e=>{
     if(k==='platforms'){value=lines('#set-platforms');if(!value.length){toast('Add at least one channel');return}}
     else if(k==='checklist')value=lines('#set-check');
     else if(k==='report_deadline')value=$('#set-deadline').value||'23:00';
+    else if(k==='refund_rules'){const pct=+$('#rf-pct').value;if(!(pct>=0&&pct<=100)){toast('The percent must be between 0 and 100');return}value={keep_before_start:Math.max(0,+$('#rf-keep').value||0),pct_after_start:pct}}
     else if(k==='log_types'){value=[...document.querySelectorAll('#lt-body tr')].map(tr=>{const label=tr.querySelector('.lt-label').value.trim();return {key:tr.dataset.key||label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||('t'+Date.now()),label,kind:tr.querySelector('.lt-kind').value,deduct:+tr.querySelector('.lt-ded').value||0}}).filter(t=>t.label);
       document.querySelectorAll('#lt-body tr').forEach((tr,n)=>{if(!tr.dataset.key&&value[n])tr.dataset.key=value[n].key})}
     else return;
