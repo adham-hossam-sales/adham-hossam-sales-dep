@@ -216,6 +216,7 @@ function view(){
     me.role==='tl'?[['dashboard','Dashboard'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['attendance','Shifts & Deductions']]:
     [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['mentoring','Mentors'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
   if(me.role!=='admin'&&me.role!=='ops'&&me.role!=='finance'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
+  navs.push(['calendar','Calendar']);
   if(!navs.find(n=>n[0]===S.view))S.view=navs[0][0];
   const showPeriod=['dashboard','leads','reservations','insights'].includes(S.view)||(S.view==='reports'&&S.rf.tab==='sum');
   return `<div class="app">
@@ -226,7 +227,7 @@ function view(){
    <div class="top"><button class="btn sm menu-btn" data-act="menu" aria-label="Menu">☰</button>
     ${showPeriod?`<select class="inp" id="period" data-ch="period" aria-label="Period">${PERIODS.map(([k,t])=>`<option value="${k}" ${S.period===k?'selected':''}>${t}</option>`).join('')}</select>`:''}
     <div class="sp"></div>${S.loading?'<span class="spin" aria-label="Loading"></span>':''}<button class="btn sm" data-act="refresh">Refresh</button></div>
-   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView,refunds:refundsView}[S.view]||dashView)()}</div>
+   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView,refunds:refundsView,calendar:calView}[S.view]||dashView)()}</div>
   </div></div>`;
 }
 /* ===== reminders: the agent's own follow-ups / call-backs whose time has come ===== */
@@ -262,8 +263,8 @@ function authView(){
   </div></div>`;
 }
 async function loadView(){
-  if(!S.me)return;if(isMentorRole(S.me.role)&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops')S.view='rounds';if(S.me.role==='finance')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
-  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds}[S.view];if(fn)await fn()}
+  if(!S.me)return;if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
+  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds,calendar:loadCal}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
 }
@@ -553,6 +554,57 @@ async function payModal(resId,leadId,kind){
   </div><div class="mf"><button class="btn pri" data-act="pay-save">Save payment</button><button class="btn" data-act="close">Cancel</button></div>`);return}
   return refundReqModal(r,b,kind,leadId);
 }
+
+/* ================= yearly calendar: rounds, events, other (admins edit, everyone views) ================= */
+const CAL_K={round:'Round',event:'Event',other:'Other'};
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+async function loadCal(){S.cal=S.cal||{year:new Date().getFullYear()};const y=S.cal.year;
+  S.d.cal=(await Q(S.sb.from('calendar_items').select('*').gte('start_date',(y-1)+'-01-01').lte('start_date',y+'-12-31').order('start_date'))||[]).filter(i=>(i.end_date||i.start_date)>=y+'-01-01');}
+function calItems(){const y=S.cal.year,L=[];
+  (S.d.cal||[]).forEach(i=>L.push({...i,src:'cal'}));
+  const seen=new Set(L.filter(i=>i.kind==='round').map(i=>(i.title+'|'+i.start_date).toLowerCase()));
+  (S.groups||[]).filter(g=>g.start_date&&g.start_date.slice(0,4)==String(y)).forEach(g=>{const t=g.name+(g.location?' · '+g.location:'');
+    if(!seen.has((g.name+'|'+g.start_date).toLowerCase()))L.push({id:'g'+g.id,kind:'round',title:g.name,start_date:g.start_date,course:g.course,location:[g.location,g.schedule].filter(Boolean).join(' · '),src:'group',active:g.active})});
+  return L.sort((a,b)=>a.start_date<b.start_date?-1:a.start_date>b.start_date?1:0)}
+function calDate(i){const f=d=>parseD(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'});return i.end_date&&i.end_date!==i.start_date?f(i.start_date)+' – '+f(i.end_date):f(i.start_date)}
+function calView(){S.cal=S.cal||{year:new Date().getFullYear()};const y=S.cal.year,now=new Date();
+  if(!S.d.cal)return '<div class="empty"><span class="spin"></span></div>';
+  const L=calItems(),f=S.cal.kind||'';const shown=f?L.filter(i=>i.kind===f):L;
+  const years=[...new Set([now.getFullYear()-1,now.getFullYear(),now.getFullYear()+1,now.getFullYear()+2,y])].sort();
+  const months=MONTHS.map((m,k)=>{const ms=`${y}-${String(k+1).padStart(2,'0')}`;
+    const it=shown.filter(i=>i.start_date.slice(0,7)<=ms&&(i.end_date||i.start_date).slice(0,7)>=ms);
+    return `<div class="cal-m ${y===now.getFullYear()&&k===now.getMonth()?'now':''}"><h3>${m} <span>${y}</span></h3><div class="bd">${it.length?it.map(i=>`<button class="cal-it" data-act="cal-open" data-id="${i.id}"><span class="cdot ${i.kind}"></span><span class="dt">${esc(calDate(i))}</span><span class="tt"><b dir="auto">${esc(i.title)}</b>${i.course||i.location?`<small dir="auto">${esc([i.course,i.location].filter(Boolean).join(' · '))}</small>`:''}</span></button>`).join(''):'<div class="nothing">Nothing planned</div>'}</div></div>`}).join('');
+  const cnt=k=>L.filter(i=>i.kind===k).length;
+  return `<div class="row" style="align-items:flex-start;gap:12px;flex-wrap:wrap"><div><h1 style="margin:0">📅 Yearly Calendar</h1><div class="hint">Rounds, events and other items for the year${isAdmin()?' — click an item to edit it.':' (view only).'}</div></div><div class="sp"></div>
+    ${isAdmin()?'<button class="btn pri" data-act="cal-new">+ Add item</button>':''}
+    <label class="hint" for="cal-year" style="align-self:center">Year</label><select class="inp" id="cal-year" data-ch="cal-year" style="max-width:120px">${years.map(v=>`<option ${v===y?'selected':''}>${v}</option>`).join('')}</select></div>
+   <div class="cal-legend"><button class="btn sm ${f===''?'pri':'ghost'}" data-act="cal-kind" data-k="">All · ${L.length}</button>${Object.entries(CAL_K).map(([k,t])=>`<button class="btn sm ${f===k?'pri':'ghost'}" data-act="cal-kind" data-k="${k}"><span class="cdot ${k}"></span> ${t} · ${cnt(k)}</button>`).join('')}</div>
+   <div class="cal-grid">${months}</div>`}
+function calModal(i){const ro=!isAdmin()||(i&&i.src==='group');S.modal={type:'cal',id:i&&i.src==='cal'?i.id:null};
+  if(ro){openModal(`${mhead(esc(i.title))}<div class="mb"><p><span class="cdot ${i.kind}"></span> <b>${CAL_K[i.kind]}</b> · ${esc(calDate(i))}${i.end_date?'':''}</p>${i.course?`<p><b>Course:</b> ${esc(i.course)}</p>`:''}${i.location?`<p dir="auto"><b>Where:</b> ${esc(i.location)}</p>`:''}${i.notes?`<p dir="auto" style="white-space:pre-wrap">${esc(i.notes)}</p>`:''}${i.src==='group'?`<div class="hint">Comes from the group's start date in Settings → Groups.${isAdmin()?' Change it there.':''}</div>`:''}</div><div class="mf"><button class="btn" data-act="close">Close</button></div>`);return}
+  openModal(`${mhead(i?'Edit calendar item':'New calendar item')}<div class="mb">
+   <div class="row"><div class="field"><label for="cl-kind">Type <i>*</i></label><select class="inp" id="cl-kind">${Object.entries(CAL_K).map(([k,t])=>`<option value="${k}" ${(i?i.kind:'round')===k?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="field"><label for="cl-course">Course</label><select class="inp" id="cl-course"><option value="">—</option>${S.courses.map(c=>`<option ${i&&i.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div></div>
+   <div class="field"><label for="cl-title">Title <i>*</i></label><input class="inp" id="cl-title" dir="auto" placeholder="e.g. Round 42 · Marketing" value="${esc(i?i.title:'')}" autofocus></div>
+   <div class="row"><div class="field"><label for="cl-from">Starts <i>*</i></label><input class="inp" type="date" id="cl-from" value="${i?i.start_date:today()}"></div>
+    <div class="field"><label for="cl-to">Ends</label><input class="inp" type="date" id="cl-to" value="${i&&i.end_date?i.end_date:''}"><div class="hint">Empty = one day.</div></div></div>
+   <div class="field"><label for="cl-loc">Place</label><input class="inp" id="cl-loc" dir="auto" placeholder="e.g. Nasr City / Online" value="${esc(i?i.location||'':'')}"></div>
+   <div class="field"><label for="cl-notes">Notes</label><textarea class="inp" id="cl-notes" dir="auto" rows="3">${esc(i?i.notes||'':'')}</textarea></div>
+  </div><div class="mf">${i?`<button class="btn ghost" data-act="cal-del" style="color:var(--bad);margin-inline-end:auto">Delete</button>`:''}<button class="btn ghost" data-act="close">Cancel</button><button class="btn pri" data-act="cal-save">Save</button></div>`)}
+async function calAct(act,a,id){
+  if(act==='cal-kind'){S.cal.kind=a.dataset.k;render();return}
+  if(act==='cal-new'){calModal(null);return}
+  if(act==='cal-open'){const i=calItems().find(x=>String(x.id)===String(a.dataset.id));if(i)calModal(i);return}
+  if(act==='cal-save'){const v={kind:$('#cl-kind').value,course:$('#cl-course').value||null,title:$('#cl-title').value.trim(),start_date:$('#cl-from').value,end_date:$('#cl-to').value||null,location:$('#cl-loc').value.trim()||null,notes:$('#cl-notes').value.trim()||null};
+    if(!v.title||!v.start_date){toast('Enter the title and the start date');return}
+    if(v.end_date&&v.end_date<v.start_date){toast('The end date is before the start date');return}
+    const mid=S.modal.id;a.disabled=true;
+    const ok=await guard(()=>mid?Q(S.sb.from('calendar_items').update(v).eq('id',mid)):Q(S.sb.from('calendar_items').insert({...v,created_by:S.me.id})),'Saved ✓');a.disabled=false;
+    if(ok){closeModal();const yy=+v.start_date.slice(0,4);if(!mid)S.cal.year=yy;await loadCal();render()}return}
+  if(act==='cal-del'){const mid=S.modal.id;if(!mid)return;if(!confirmInline(a))return;
+    if(await guard(()=>Q(S.sb.from('calendar_items').delete().eq('id',mid)),'Deleted')){closeModal();await loadCal();render()}return}
+}
+function confirmInline(a){if(a.dataset.sure)return true;a.dataset.sure='1';a.textContent='Click again to delete';setTimeout(()=>{if(a.isConnected){delete a.dataset.sure;a.textContent='Delete'}},4000);return false}
 /* ================= refunds: request -> review -> finance pays ================= */
 const RR_ST={Requested:{t:'Waiting review',c:'amber'},Approved:{t:'Approved · waiting transfer',c:'accent'},Paid:{t:'Paid',c:'green'},Rejected:{t:'Rejected',c:'red'},Deferred:{t:'Deferred instead',c:'blue'},Cancelled:{t:'Withdrawn',c:''}};
 const RR_KIND={overpaid:'Paid more than the price',cancelled:'Cancelled the booking',other:'Other'};
@@ -1987,6 +2039,7 @@ document.addEventListener('change',async e=>{
     if(NO_REACH.includes(v))$('#c-fu-h').innerHTML='<b>Comes back tomorrow automatically</b> as a “↻ Call again” reminder. Change the day only if you agreed on another one.';
     if(['Reserved','Not Interested'].includes(v))fu.value='';$('#c-fu-req').style.display=['Reserved','Not Interested'].includes(v)?'none':'';$('#why-box').style.display=v==='Not Interested'?'':'none';
     $('#res-box').style.display=v==='Reserved'?'block':'none';return}
+  if(k==='cal-year'){S.cal.year=+el.value;await loadCal();render();return}
   if(el.dataset.actCh==='lg-type'){$('#lg-ded').value=el.selectedOptions[0].dataset.ded||0;return}
   if(el.dataset.actCh==='py-meth'){const l=$('#py-phone-l');if(l)l.innerHTML=el.value==='Bank transfer'?'Account / IBAN number <i>*</i>':el.value==='Cash'?'Phone number (optional)':el.value==='InstaPay'?'InstaPay number or address <i>*</i>':'Wallet number <i>*</i>';return}
   if(el.dataset.actCh==='r-group'){const m=el.selectedOptions[0]&&el.selectedOptions[0].dataset.mode;if(m)$('#r-att').value=m;return}
@@ -2087,6 +2140,7 @@ document.addEventListener('click',async e=>{
   else if(act==='refund'){e.stopPropagation();payModal(id,a.dataset.l,a.dataset.k)}
   else if(act==='pay-save'){a.disabled=true;await savePay();a.disabled=false}
   else if(act.startsWith('rr-')){e.stopPropagation();await rrAct(act,a,id)}
+  else if(act.startsWith('cal-')){e.stopPropagation();await calAct(act,a,id)}
   else if(act==='proof-view'){e.stopPropagation();openProof(a.dataset.p)}
   else if(act==='proof-attach'){e.stopPropagation();proofAttachModal(a.dataset.t,a.dataset.id)}
   else if(act==='proof-attach-save'){a.disabled=true;await saveProofAttach();a.disabled=false}
