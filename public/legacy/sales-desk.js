@@ -470,7 +470,7 @@ function priceHint(course,plan){if(!course)return '';const c=priceFor(course,'ك
   return `Cash ${fmt(c)} · Installments ${fmt(i)}${o?` · <b style="color:#15803d">Offer: ${esc(o.title||'Special price')}${o.ends?' until '+esc(fmtDay(o.ends)):''}</b>`:''}${sel&&sel.price!=null?`<br>This booking: <b>${egp(sel.price)}</b> (${sel.k==='inst'?'installments':'cash'})`:''}`}
 function updResPrice(){const h=$('#r-price-h');if(!h)return;const course=$('#r-course').value,plan=$('#r-plan').value;h.innerHTML=priceHint(course,plan);
   const a=$('#r-amt');if(a){const pf=priceFor(course,plan||'كاش');a.placeholder=pf.price!=null?String(pf.price):''}
-  const rp=$('#r-price');if(rp&&plan){const pf=priceFor(course,plan);if(pf.price!=null&&(!rp.value||rp.dataset.auto==='1')){rp.value=pf.price;rp.dataset.auto='1'}}}
+  [['#r-pc','كاش'],['#r-pi','قسط']].forEach(([sel,pl])=>{const el=$(sel);if(!el)return;const pf=priceFor(course,pl);if(pf.price!=null&&(!el.value||el.dataset.auto==='1')){el.value=pf.price;el.dataset.auto='1'}});}
 function offersView(){if(!isAdmin())return '';const O=S.offers||[];
   return `<div class="card" style="padding:0" id="offers"><div style="padding:16px 16px 8px" class="row"><h2>Offers</h2><div class="sp"></div><button class="btn sm pri" data-act="of-new">+ New offer</button></div>
   <div class="hint" style="padding:0 16px 8px">A special cash / installments price for a course between two dates. While it runs, new reservations take the offer price automatically; when it ends, the normal price comes back.</div>
@@ -667,7 +667,7 @@ async function dayXlsx(day,btn){
   if(paths.length){try{const {data}=await S.sb.storage.from(PROOF_BUCKET).createSignedUrls(paths,7*86400);(data||[]).forEach(x=>{if(x.signedUrl)URL[x.path]=x.signedUrl})}catch(_){}}
   const resRows=res.map(r=>{const P=pays.filter(p=>p.reservation_id===r.id);const first=P.find(p=>p.kind==='payment');const paidIn=P.filter(p=>p.kind==='payment').reduce((t,p)=>t+(+p.amount||0),0);
     return {'Code':r.code,'Booked at':dt(r.created_at),'Client':r.client_name||'','Phone':r.phone||'','Email':r.email||'','Course':r.course||'','Round':r.round_name||'','Group / place':gname(r.group_id),'Attendance':r.attendance||'',
-      'Sales agent':pname(r.agent_id),'Cash or installments':r.plan||'','Price joined with (EGP)':+r.price||0,'Deposit or full':r.payment||'','Paid at booking (EGP)':first?+first.amount:0,'Total paid (EGP)':paidIn,'Refunded (EGP)':+r.refunded||0,'Net paid (EGP)':+r.amount||0,
+      'Sales agent':pname(r.agent_id),'Cash or installments':r.plan||'','Cash price (EGP)':r.price_cash!=null?+r.price_cash:'','Installments price (EGP)':r.price_inst!=null?+r.price_inst:'','Price joined with (EGP)':+r.price||0,'Deposit or full':r.payment||'','Paid at booking (EGP)':first?+first.amount:0,'Total paid (EGP)':paidIn,'Refunded (EGP)':+r.refunded||0,'Net paid (EGP)':+r.amount||0,
       'Remaining (EGP)':Math.max(0,(+r.price||0)-(+r.amount||0)),'Payment method':r.method||'','Paid to':r.paid_to||'','Status':r.status||'','Transfer screenshot':first&&first.proof_path?(URL[first.proof_path]||first.proof_path):'MISSING','Notes':r.notes||''}});
   const inDay=x=>!!x&&new Date(x)>=from&&new Date(x)<to;
   const what=q=>[inDay(q.requested_at)?'Requested':'',inDay(q.reviewed_at)?'Reviewed ('+q.status+')':'',(q.pay_date===day||inDay(q.paid_at))?'Paid':''].filter(Boolean).join(' + ');
@@ -864,7 +864,9 @@ async function callModal(id){
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-plan">Plan <i>*</i></label><select class="inp" id="r-plan" data-act-ch="r-plan"><option value="">— Cash or installments —</option><option value="كاش">Cash (كاش)</option><option value="قسط">Installments (قسط)</option></select></div>
      <div class="field"><label for="r-to">Paid to (wallet / InstaPay number)</label><input class="inp" id="r-to" placeholder="01080316147 / ادهم"></div></div>
     <div class="field" style="margin-top:8px"><label for="r-email">Client email</label><input class="inp" id="r-email" type="email" placeholder="name@gmail.com"></div>
-    <div class="row" style="margin-top:8px"><div class="field"><label for="r-price">Price the client is joining with (EGP) <i>*</i></label><input class="inp num" type="number" min="1" id="r-price" placeholder="e.g. 11000"><div class="hint">The full course price for this client, cash or installments.</div></div></div>
+    <div class="row" style="margin-top:8px"><div class="field"><label for="r-pc">Cash price (EGP) <i>*</i></label><input class="inp num" type="number" min="1" id="r-pc" placeholder="e.g. 11000"></div>
+     <div class="field"><label for="r-pi">Installments price (EGP) <i>*</i></label><input class="inp num" type="number" min="1" id="r-pi" placeholder="e.g. 12000"></div></div>
+    <div class="hint">Write both prices the client was offered, whatever they chose.</div>
     <div style="margin-top:8px">${proofInput('r-proof','Transfer screenshot <i>*</i>','Required. Screenshot of the transfer, image or PDF, up to 10 MB')}</div>
     <div class="hint" id="r-price-h" style="margin-top:6px">${priceHint(l.course||courseNames()[0],'')}</div></div>
    ${mgr?`<div class="field"><label for="c-mv">Reassign to another agent</label><select class="inp ar" id="c-mv"><option value="">— Keep with ${esc(pname(l.agent_id))} —</option>${myAgents().filter(a=>a.id!==l.agent_id).map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>`:''}
@@ -884,10 +886,11 @@ async function saveCall(id){
   if(st==='Reserved'){const amt=$('#r-amt').value;if(amt===''){toast('Enter the amount paid');return}
     if(!$('#r-group').value&&$('#r-group').options.length>1){toast('Pick the round (the place can be chosen later)');$('#r-group').focus();return}
     if(!$('#r-plan').value){toast('Pick cash or installments');$('#r-plan').focus();return}
-    const rp=+$('#r-price').value;if(!(rp>0)){toast('Write the price the client is joining with');$('#r-price').focus();return}
+    const pc=+$('#r-pc').value,pi=+$('#r-pi').value;if(!(pc>0)){toast('Write the cash price');$('#r-pc').focus();return}if(!(pi>0)){toast('Write the installments price');$('#r-pi').focus();return}
+    const rp=$('#r-plan').value==='قسط'?pi:pc;
     const pfile=$('#r-proof').files&&$('#r-proof').files[0];if(!pfile){toast('Attach the transfer screenshot');$('#r-proof').focus();return}
     if(!(+amt>0)){toast('Enter the amount the client paid');$('#r-amt').focus();return}
-    resv={agreed:rp,course:$('#r-course').value,group_id:+$('#r-group').value||null,round_name:$('#r-group').value.startsWith('r:')?$('#r-group').value.slice(2):null,attendance:$('#r-att').value,amount:+amt,payment:$('#r-pay').value,method:$('#r-meth').value,plan:$('#r-plan').value||null,paid_to:$('#r-to').value.trim()||null,email:$('#r-email').value.trim()||null};}
+    resv={agreed:rp,price_cash:pc,price_inst:pi,course:$('#r-course').value,group_id:+$('#r-group').value||null,round_name:$('#r-group').value.startsWith('r:')?$('#r-group').value.slice(2):null,attendance:$('#r-att').value,amount:+amt,payment:$('#r-pay').value,method:$('#r-meth').value,plan:$('#r-plan').value||null,paid_to:$('#r-to').value.trim()||null,email:$('#r-email').value.trim()||null};}
   const name=$('#c-name').value.trim()||l.name||'Unknown',city=$('#c-city').value||l.city||null;
   const fd=$('#c-fu').value,ft=$('#c-fut').value;
   if(st==='Call Later'&&(!fd||!ft)){toast('Set the day and time to call back');$('#c-fut').focus();return}
@@ -1659,8 +1662,8 @@ function staffModal(id){
    <div class="row"><div class="field"><label for="s-name">Name <i>*</i></label><input class="inp ar" id="s-name" value="${esc(p.name||pre.name||'')}" autofocus></div><div class="field"><label for="s-phone">Mobile</label><input class="inp" id="s-phone" value="${esc(p.phone||pre.phone||'')}"></div></div>
    ${id?`<div class="field"><label>Email (login)</label><div>${esc(p.email||'—')}</div></div>`:`<div class="row"><div class="field"><label for="s-email">Email (login) <i>*</i></label><input class="inp" id="s-email" type="email"></div>
     <div class="field"><label for="s-pw">Password <i>*</i></label><div class="row" style="flex-wrap:nowrap"><input class="inp" id="s-pw" value="${genPassword()}" style="flex:1"><button class="btn sm" data-act="gen-pw" type="button">New</button></div></div></div>`}
-   <div class="row"><div class="field"><label for="s-role">Role</label><select class="inp" id="s-role" ${self?'disabled':''}>${Object.entries(ROLES).filter(([k])=>['admin','agent','ops'].includes(k)||p.role===k).map(([k,v])=>`<option value="${k}" ${p.role===k?'selected':''}>${v}</option>`).join('')}</select></div>
-    <input type="hidden" id="s-tl" value="${esc(p.tl_id||'')}"></div>
+   <div class="row"><div class="field"><label for="s-role">Role</label><select class="inp" id="s-role" ${self?'disabled':''}>${Object.entries(ROLES).filter(([k])=>['admin','tl','agent','ops'].includes(k)||p.role===k).map(([k,v])=>`<option value="${k}" ${p.role===k?'selected':''}>${v}</option>`).join('')}</select></div>
+    <div class="field"><label for="s-tl">Team leader</label><select class="inp ar" id="s-tl"><option value="">—</option>${tls.filter(t=>t.id!==id&&(t.role==='tl'||p.tl_id===t.id)).map(t=>`<option value="${t.id}" ${p.tl_id===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select><div class="hint">For an agent, pick their team leader.</div></div></div>
    <div class="row"><div class="field"><label for="s-start">Start date</label><input type="date" class="inp" id="s-start" value="${esc(p.start_date||today())}"></div>
     <div class="field"><label for="s-salary">Monthly salary (EGP, optional)</label><input type="number" min="0" class="inp num" id="s-salary" value="${esc(p.salary??'')}"></div></div>
    <div class="field"><label for="s-notes">Notes</label><input class="inp ar" dir="auto" id="s-notes" value="${esc(p.notes||'')}"></div>
@@ -2123,7 +2126,7 @@ document.addEventListener('change',async e=>{
     else if(['No Answer','Not Available','Send Details WP','Possible Lead'].includes(v)&&!fu.value)fu.value=addDays(today(),1);
     if(NO_REACH.includes(v))$('#c-fu-h').innerHTML='<b>Comes back tomorrow automatically</b> as a “↻ Call again” reminder. Change the day only if you agreed on another one.';
     if(['Reserved','Not Interested'].includes(v))fu.value='';$('#c-fu-req').style.display=['Reserved','Not Interested'].includes(v)?'none':'';$('#why-box').style.display=v==='Not Interested'?'':'none';
-    $('#res-box').style.display=v==='Reserved'?'block':'none';return}
+    $('#res-box').style.display=v==='Reserved'?'block':'none';if(v==='Reserved')updResPrice();return}
   if(k==='cal-year'){S.cal.year=+el.value;await loadCal();render();return}
   if(el.dataset.actCh==='lg-type'){$('#lg-ded').value=el.selectedOptions[0].dataset.ded||0;return}
   if(el.dataset.actCh==='py-meth'){const l=$('#py-phone-l');if(l)l.innerHTML=el.value==='Bank transfer'?'Account / IBAN number <i>*</i>':el.value==='Cash'?'Phone number (optional)':el.value==='InstaPay'?'InstaPay number or address <i>*</i>':'Wallet number <i>*</i>';return}
