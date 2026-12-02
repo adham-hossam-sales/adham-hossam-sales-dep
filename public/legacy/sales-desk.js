@@ -558,49 +558,88 @@ async function payModal(resId,leadId,kind){
 /* ================= yearly calendar: rounds, events, other (admins edit, everyone views) ================= */
 const CAL_K={round:'Round',event:'Event',other:'Other'};
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
-async function loadCal(){S.cal=S.cal||{year:new Date().getFullYear()};const y=S.cal.year;
-  S.d.cal=(await Q(S.sb.from('calendar_items').select('*').gte('start_date',(y-1)+'-01-01').lte('start_date',y+'-12-31').order('start_date'))||[]).filter(i=>(i.end_date||i.start_date)>=y+'-01-01');}
-function calItems(){const y=S.cal.year,L=[];
-  (S.d.cal||[]).forEach(i=>L.push({...i,src:'cal'}));
+const WD=['Sat','Sun','Mon','Tue','Wed','Thu','Fri'];
+const isoD=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+function calInit(){const n=new Date();S.cal=S.cal||{year:n.getFullYear(),month:n.getMonth(),mode:'year',kind:''};return S.cal}
+async function loadCal(){calInit();const y=S.cal.year;
+  S.d.cal=(await Q(S.sb.from('calendar_items').select('*').gte('start_date',(y-1)+'-01-01').lte('start_date',(y+1)+'-12-31').order('start_date'))||[]);S.d.calY=y}
+function calAll(){const L=(S.d.cal||[]).map(i=>({...i,src:'cal'}));
   const seen=new Set(L.filter(i=>i.kind==='round').map(i=>(i.title+'|'+i.start_date).toLowerCase()));
-  (S.groups||[]).filter(g=>g.start_date&&g.start_date.slice(0,4)==String(y)).forEach(g=>{const t=g.name+(g.location?' · '+g.location:'');
-    if(!seen.has((g.name+'|'+g.start_date).toLowerCase()))L.push({id:'g'+g.id,kind:'round',title:g.name,start_date:g.start_date,course:g.course,location:[g.location,g.schedule].filter(Boolean).join(' · '),src:'group',active:g.active})});
-  return L.sort((a,b)=>a.start_date<b.start_date?-1:a.start_date>b.start_date?1:0)}
-function calDate(i){const f=d=>parseD(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'});return i.end_date&&i.end_date!==i.start_date?f(i.start_date)+' – '+f(i.end_date):f(i.start_date)}
-function calView(){S.cal=S.cal||{year:new Date().getFullYear()};const y=S.cal.year,now=new Date();
-  if(!S.d.cal)return '<div class="empty"><span class="spin"></span></div>';
-  const L=calItems(),f=S.cal.kind||'';const shown=f?L.filter(i=>i.kind===f):L;
-  const years=[...new Set([now.getFullYear()-1,now.getFullYear(),now.getFullYear()+1,now.getFullYear()+2,y])].sort();
-  const months=MONTHS.map((m,k)=>{const ms=`${y}-${String(k+1).padStart(2,'0')}`;
-    const it=shown.filter(i=>i.start_date.slice(0,7)<=ms&&(i.end_date||i.start_date).slice(0,7)>=ms);
-    return `<div class="cal-m ${y===now.getFullYear()&&k===now.getMonth()?'now':''}"><h3>${m} <span>${y}</span></h3><div class="bd">${it.length?it.map(i=>`<button class="cal-it" data-act="cal-open" data-id="${i.id}"><span class="cdot ${i.kind}"></span><span class="dt">${esc(calDate(i))}</span><span class="tt"><b dir="auto">${esc(i.title)}</b>${i.course||i.location?`<small dir="auto">${esc([i.course,i.location].filter(Boolean).join(' · '))}</small>`:''}</span></button>`).join(''):'<div class="nothing">Nothing planned</div>'}</div></div>`}).join('');
-  const cnt=k=>L.filter(i=>i.kind===k).length;
-  return `<div class="row" style="align-items:flex-start;gap:12px;flex-wrap:wrap"><div><h1 style="margin:0">📅 Yearly Calendar</h1><div class="hint">Rounds, events and other items for the year${isAdmin()?' — click an item to edit it.':' (view only).'}</div></div><div class="sp"></div>
-    ${isAdmin()?'<button class="btn pri" data-act="cal-new">+ Add item</button>':''}
-    <label class="hint" for="cal-year" style="align-self:center">Year</label><select class="inp" id="cal-year" data-ch="cal-year" style="max-width:120px">${years.map(v=>`<option ${v===y?'selected':''}>${v}</option>`).join('')}</select></div>
-   <div class="cal-legend"><button class="btn sm ${f===''?'pri':'ghost'}" data-act="cal-kind" data-k="">All · ${L.length}</button>${Object.entries(CAL_K).map(([k,t])=>`<button class="btn sm ${f===k?'pri':'ghost'}" data-act="cal-kind" data-k="${k}"><span class="cdot ${k}"></span> ${t} · ${cnt(k)}</button>`).join('')}</div>
-   <div class="cal-grid">${months}</div>`}
-function calModal(i){const ro=!isAdmin()||(i&&i.src==='group');S.modal={type:'cal',id:i&&i.src==='cal'?i.id:null};
-  if(ro){openModal(`${mhead(esc(i.title))}<div class="mb"><p><span class="cdot ${i.kind}"></span> <b>${CAL_K[i.kind]}</b> · ${esc(calDate(i))}${i.end_date?'':''}</p>${i.course?`<p><b>Course:</b> ${esc(i.course)}</p>`:''}${i.location?`<p dir="auto"><b>Where:</b> ${esc(i.location)}</p>`:''}${i.notes?`<p dir="auto" style="white-space:pre-wrap">${esc(i.notes)}</p>`:''}${i.src==='group'?`<div class="hint">Comes from the group's start date in Settings → Groups.${isAdmin()?' Change it there.':''}</div>`:''}</div><div class="mf"><button class="btn" data-act="close">Close</button></div>`);return}
-  openModal(`${mhead(i?'Edit calendar item':'New calendar item')}<div class="mb">
-   <div class="row"><div class="field"><label for="cl-kind">Type <i>*</i></label><select class="inp" id="cl-kind">${Object.entries(CAL_K).map(([k,t])=>`<option value="${k}" ${(i?i.kind:'round')===k?'selected':''}>${t}</option>`).join('')}</select></div>
-    <div class="field"><label for="cl-course">Course</label><select class="inp" id="cl-course"><option value="">—</option>${S.courses.map(c=>`<option ${i&&i.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div></div>
+  (S.groups||[]).filter(g=>g.start_date).forEach(g=>{if(!seen.has((g.name+'|'+g.start_date).toLowerCase()))L.push({id:'g'+g.id,kind:'round',title:g.name,start_date:g.start_date,course:g.course,location:[g.location,g.schedule].filter(Boolean).join(' · '),src:'group'})});
+  const f=S.cal.kind;return L.filter(i=>!f||i.kind===f).sort((a,b)=>a.start_date<b.start_date?-1:a.start_date>b.start_date?1:0)}
+function calMap(L){const M={};L.forEach(i=>{let d=parseD(i.start_date);const e=i.end_date||i.start_date;for(let n=0;n<400&&isoD(d)<=e;n++){(M[isoD(d)]=M[isoD(d)]||[]).push(i);d.setDate(d.getDate()+1)}});return M}
+const KORD={round:0,event:1,other:2};
+function calDate(i){const f=d=>parseD(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'});return i.end_date&&i.end_date!==i.start_date?f(i.start_date)+' – '+f(i.end_date):parseD(i.start_date).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})}
+function calCount(i){const t=today(),e=i.end_date||i.start_date;if(i.start_date<=t&&e>=t)return '<span class="cd live">Now</span>';
+  const n=Math.round((parseD(i.start_date)-parseD(t))/864e5);if(n<0)return '';return `<span class="cd ${n<=7?'soon':''}">${n===1?'Tomorrow':n<=60?'in '+n+' days':'in '+Math.round(n/30)+' months'}</span>`}
+const calSub=i=>[i.course,i.location].filter(Boolean).join(' · ');
+function weeks(y,m){const first=new Date(y,m,1);const lead=(first.getDay()+1)%7;const start=new Date(y,m,1-lead);const cells=[];const n=Math.ceil((lead+new Date(y,m+1,0).getDate())/7)*7;for(let k=0;k<n;k++){cells.push(new Date(start.getFullYear(),start.getMonth(),start.getDate()+k))}return cells}
+function miniMonth(y,m,M,L){const t=today(),ms=`${y}-${String(m+1).padStart(2,'0')}`;const now=new Date();
+  const it=L.filter(i=>i.start_date.slice(0,7)<=ms&&(i.end_date||i.start_date).slice(0,7)>=ms);
+  const cells=weeks(y,m).map(d=>{const k=isoD(d),off=d.getMonth()!==m,its=off?[]:(M[k]||[]);const kinds=[...new Set(its.map(i=>i.kind))].sort((a,b)=>KORD[a]-KORD[b]);
+    return `<button class="mm-d ${off?'off':''} ${its.length?'has k-'+kinds[0]:''} ${k===t&&!off?'today':''}" ${its.length?`data-act="cal-day" data-d="${k}" title="${esc(its.map(i=>i.title).join(' · '))}"`:'tabindex="-1"'}>${d.getDate()}${kinds.length>1?`<span class="dots">${kinds.map(x=>`<i class="${x}"></i>`).join('')}</span>`:''}</button>`}).join('');
+  return `<div class="mm ${y===now.getFullYear()&&m===now.getMonth()?'now':''}"><div class="mm-h"><button data-act="cal-month" data-m="${m}" title="Open ${MONTHS[m]}">${MONTHS[m]}</button>${it.length?`<span class="n">${it.length}</span>`:''}</div>
+   <div class="mm-g">${WD.map(w=>`<div class="wd">${w[0]}</div>`).join('')}${cells}</div>
+   ${it.length?`<div class="mm-list">${it.slice(0,3).map(i=>`<button class="ychip" data-act="cal-open" data-id="${i.id}"><span class="cdot ${i.kind}"></span><span class="t" dir="auto">${esc(i.title)}</span><span class="d">${esc(parseD(i.start_date).getDate()+' '+MONTHS[+i.start_date.slice(5,7)-1].slice(0,3))}</span></button>`).join('')}${it.length>3?`<button class="more" data-act="cal-month" data-m="${m}">+${it.length-3} more</button>`:''}</div>`:''}</div>`}
+function bigMonth(y,m,M){const t=today();
+  const cells=weeks(y,m).map(d=>{const k=isoD(d),off=d.getMonth()!==m,its=(M[k]||[]).slice().sort((a,b)=>KORD[a.kind]-KORD[b.kind]);
+    return `<div class="big-c ${off?'off':''} ${k===t?'today':''}"><div style="display:flex;align-items:center"><span class="dn">${d.getDate()}</span>${isAdmin()?`<button class="addd" data-act="cal-new" data-d="${k}" title="Add on this day" aria-label="Add on ${k}">+</button>`:''}</div>
+     ${its.slice(0,3).map(i=>`<button class="ev ${i.kind}" data-act="cal-open" data-id="${i.id}" title="${esc(i.title+(calSub(i)?' — '+calSub(i):''))}" dir="auto">${esc(i.title)}</button>`).join('')}${its.length>3?`<button class="more" data-act="cal-day" data-d="${k}">+${its.length-3} more</button>`:''}</div>`}).join('');
+  return `<div class="big"><div class="big-g">${WD.map(w=>`<div class="wd">${w}</div>`).join('')}${cells}</div></div>`}
+function listView(L,y){const inY=L.filter(i=>i.start_date.slice(0,4)<=String(y)&&(i.end_date||i.start_date).slice(0,4)>=String(y));
+  if(!inY.length)return calEmpty(y);
+  return MONTHS.map((mn,m)=>{const ms=`${y}-${String(m+1).padStart(2,'0')}`;const it=inY.filter(i=>i.start_date.slice(0,7)<=ms&&(i.end_date||i.start_date).slice(0,7)>=ms);if(!it.length)return '';
+    return `<div class="lst-m"><h3>${mn}</h3>${it.map(i=>`<button class="lst-r" data-act="cal-open" data-id="${i.id}"><span class="bar ${i.kind}"></span><span class="dt">${esc(calDate(i))}</span><span class="tt"><b dir="auto">${esc(i.title)}</b>${calSub(i)?`<small dir="auto">${esc(calSub(i))}</small>`:''}</span><span style="display:flex;gap:6px;align-items:center"><span class="pill ${i.kind==='round'?'blue':i.kind==='event'?'violet':''}">${CAL_K[i.kind]}</span>${calCount(i)}</span></button>`).join('')}</div>`}).join('')}
+function calEmpty(y){return `<div class="card cal-empty"><b>Nothing planned in ${y} yet</b>${isAdmin()?'Add the rounds, events and other dates so the whole team sees them.<div style="margin-top:12px"><button class="btn pri" data-act="cal-new">+ Add the first item</button></div>':'When the admin adds rounds and events, they show up here.'}</div>`}
+function calView(){const C=calInit();if(!S.d.cal)return '<div class="empty"><span class="spin"></span></div>';
+  const L=calAll(),M=calMap(L),y=C.year,t=today();
+  const all=(()=>{const f=C.kind;C.kind='';const r=calAll();C.kind=f;return r})();
+  const inY=all.filter(i=>i.start_date.slice(0,4)<=String(y)&&(i.end_date||i.start_date).slice(0,4)>=String(y));
+  const up=L.filter(i=>(i.end_date||i.start_date)>=t).slice(0,7);
+  const nextR=all.find(i=>i.kind==='round'&&i.start_date>=t);
+  const label=C.mode==='month'?`${MONTHS[C.month]} ${y}`:String(y);
+  const head=`<div class="cal-head"><h1>📅 Calendar</h1><div class="cal-nav"><button data-act="cal-prev" aria-label="Previous">‹</button><b>${label}</b><button data-act="cal-next" aria-label="Next">›</button></div><button class="btn sm" data-act="cal-today">Today</button>
+    <div class="sp"></div><div class="yseg">${[['year','Year'],['month','Month'],['list','List']].map(([k,tx])=>`<button class="${C.mode===k?'on':''}" data-act="cal-mode" data-k="${k}">${tx}</button>`).join('')}</div>
+    ${isAdmin()?'<button class="btn pri" data-act="cal-new">+ Add</button>':''}</div>`;
+  const stats=`<div class="cal-stats"><div class="cal-stat"><span>In ${y}</span><b>${inY.length}</b><small>${inY.filter(i=>i.kind==='round').length} rounds · ${inY.filter(i=>i.kind==='event').length} events · ${inY.filter(i=>i.kind==='other').length} other</small></div>
+    <div class="cal-stat"><span>Next round</span><b dir="auto" style="font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${nextR?esc(nextR.title):'—'}</b><small>${nextR?esc(calDate(nextR))+' · '+calCount(nextR).replace(/<[^>]+>/g,''):'No round scheduled'}</small></div>
+    <div class="cal-stat"><span>This month</span><b>${all.filter(i=>i.start_date.slice(0,7)<=t.slice(0,7)&&(i.end_date||i.start_date).slice(0,7)>=t.slice(0,7)).length}</b><small>${MONTHS[+t.slice(5,7)-1]}</small></div>
+    <div class="cal-stat"><span>Show</span><div class="yseg" style="margin-top:4px;align-self:flex-start"><button class="${C.kind===''?'on':''}" data-act="cal-kind" data-k="">All</button>${Object.entries(CAL_K).map(([k,tx])=>`<button class="${C.kind===k?'on':''}" data-act="cal-kind" data-k="${k}"><span class="cdot ${k}"></span>${tx}</button>`).join('')}</div></div></div>`;
+  const main=C.mode==='month'?bigMonth(y,C.month,M):C.mode==='list'?listView(L,y):(inY.length||!isAdmin()?`<div class="cal-year">${MONTHS.map((_,m)=>miniMonth(y,m,M,L)).join('')}</div>`:calEmpty(y)+`<div class="cal-year" style="margin-top:12px">${MONTHS.map((_,m)=>miniMonth(y,m,M,L)).join('')}</div>`);
+  const side=`<div class="side"><div class="card"><h3>Coming up</h3>${up.length?up.map(i=>{const d=parseD(i.start_date);return `<button class="up" data-act="cal-open" data-id="${i.id}"><span class="bar ${i.kind}"></span><span class="day"><b>${d.getDate()}</b><span>${MONTHS[d.getMonth()].slice(0,3)}</span></span><span class="tt"><b dir="auto">${esc(i.title)}</b><small dir="auto">${esc(calSub(i)||CAL_K[i.kind])}</small></span>${calCount(i)}</button>`}).join(''):'<div class="hint">Nothing coming up.</div>'}</div>
+    <div class="card"><h3>Colors</h3>${Object.entries(CAL_K).map(([k,tx])=>`<div style="display:flex;align-items:center;gap:8px;margin:5px 0;font-size:13px"><span class="cdot ${k}"></span>${tx}</div>`).join('')}<div class="hint" style="margin-top:8px">${isAdmin()?'Click a day or an item to see or edit it. Groups with a start date show up as rounds by themselves.':'Click a day or an item to see the details.'}</div></div></div>`;
+  return `<div class="ycal">${head}${stats}<div class="cal-body"><div>${main}</div>${side}</div></div>`}
+function calInfo(i){return `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><span class="pill ${i.kind==='round'?'blue':i.kind==='event'?'violet':''}">${CAL_K[i.kind]}</span><b>${esc(calDate(i))}</b>${calCount(i)}</div>${i.course?`<p><b>Course:</b> ${esc(i.course)}</p>`:''}${i.location?`<p dir="auto"><b>Where:</b> ${esc(i.location)}</p>`:''}${i.notes?`<p dir="auto" style="white-space:pre-wrap">${esc(i.notes)}</p>`:''}${i.src==='group'?`<div class="hint">From the group's start date${isAdmin()?' — change it in the group settings.':'.'}</div>`:''}`}
+function calModal(i,day){const ro=!isAdmin()||(i&&i.src==='group');S.modal={type:'cal',id:i&&i.src==='cal'?i.id:null};
+  if(ro){openModal(`${mhead('<span dir="auto">'+esc(i.title)+'</span>')}<div class="mb">${calInfo(i)}</div><div class="mf"><button class="btn" data-act="close">Close</button></div>`);return}
+  openModal(`${mhead(i?'Edit calendar item':'Add to the calendar')}<div class="mb">
+   <div class="field"><label>Type <i>*</i></label><div class="yseg" id="cl-kind" data-v="${i?i.kind:'round'}">${Object.entries(CAL_K).map(([k,t])=>`<button type="button" class="${(i?i.kind:'round')===k?'on':''}" data-act="cal-kpick" data-k="${k}"><span class="cdot ${k}"></span>${t}</button>`).join('')}</div></div>
    <div class="field"><label for="cl-title">Title <i>*</i></label><input class="inp" id="cl-title" dir="auto" placeholder="e.g. Round 42 · Marketing" value="${esc(i?i.title:'')}" autofocus></div>
-   <div class="row"><div class="field"><label for="cl-from">Starts <i>*</i></label><input class="inp" type="date" id="cl-from" value="${i?i.start_date:today()}"></div>
-    <div class="field"><label for="cl-to">Ends</label><input class="inp" type="date" id="cl-to" value="${i&&i.end_date?i.end_date:''}"><div class="hint">Empty = one day.</div></div></div>
-   <div class="field"><label for="cl-loc">Place</label><input class="inp" id="cl-loc" dir="auto" placeholder="e.g. Nasr City / Online" value="${esc(i?i.location||'':'')}"></div>
+   <div class="row"><div class="field"><label for="cl-from">Starts <i>*</i></label><input class="inp" type="date" id="cl-from" value="${i?i.start_date:(day||today())}"></div>
+    <div class="field"><label for="cl-to">Ends <span class="hint">(empty = one day)</span></label><input class="inp" type="date" id="cl-to" value="${i&&i.end_date?i.end_date:''}"></div></div>
+   <div class="row"><div class="field"><label for="cl-course">Course</label><select class="inp" id="cl-course"><option value="">—</option>${S.courses.map(c=>`<option ${i&&i.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="field"><label for="cl-loc">Place</label><input class="inp" id="cl-loc" dir="auto" placeholder="e.g. Nasr City / Online" value="${esc(i?i.location||'':'')}"></div></div>
    <div class="field"><label for="cl-notes">Notes</label><textarea class="inp" id="cl-notes" dir="auto" rows="3">${esc(i?i.notes||'':'')}</textarea></div>
-  </div><div class="mf">${i?`<button class="btn ghost" data-act="cal-del" style="color:var(--bad);margin-inline-end:auto">Delete</button>`:''}<button class="btn ghost" data-act="close">Cancel</button><button class="btn pri" data-act="cal-save">Save</button></div>`)}
-async function calAct(act,a,id){
-  if(act==='cal-kind'){S.cal.kind=a.dataset.k;render();return}
-  if(act==='cal-new'){calModal(null);return}
-  if(act==='cal-open'){const i=calItems().find(x=>String(x.id)===String(a.dataset.id));if(i)calModal(i);return}
-  if(act==='cal-save'){const v={kind:$('#cl-kind').value,course:$('#cl-course').value||null,title:$('#cl-title').value.trim(),start_date:$('#cl-from').value,end_date:$('#cl-to').value||null,location:$('#cl-loc').value.trim()||null,notes:$('#cl-notes').value.trim()||null};
+  </div><div class="mf">${i?`<button class="btn ghost" data-act="cal-del" style="color:var(--bad);margin-inline-end:auto">Delete</button>`:''}<button class="btn ghost" data-act="close">Cancel</button><button class="btn pri" data-act="cal-save">${i?'Save changes':'Add'}</button></div>`)}
+async function calGo(y,m){const C=calInit();const ny=y!==C.year;C.year=y;if(m!=null)C.month=m;if(ny){S.d.cal=null;render();await loadCal()}render()}
+async function calAct(act,a,id){const C=calInit();
+  if(act==='cal-kind'){C.kind=a.dataset.k;render();return}
+  if(act==='cal-mode'){C.mode=a.dataset.k;if(C.mode==='month'&&C.month==null)C.month=new Date().getMonth();render();return}
+  if(act==='cal-month'){C.mode='month';C.month=+a.dataset.m;render();return}
+  if(act==='cal-prev'||act==='cal-next'){const s=act==='cal-next'?1:-1;if(C.mode==='month'){let m=C.month+s,y=C.year;if(m<0){m=11;y--}if(m>11){m=0;y++}await calGo(y,m)}else await calGo(C.year+s);return}
+  if(act==='cal-today'){const n=new Date();await calGo(n.getFullYear(),n.getMonth());return}
+  if(act==='cal-kpick'){const g=$('#cl-kind');g.dataset.v=a.dataset.k;g.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===a));return}
+  if(act==='cal-new'){calModal(null,a.dataset.d);return}
+  if(act==='cal-open'){const i=calAll().find(x=>String(x.id)===String(a.dataset.id));if(i)calModal(i);return}
+  if(act==='cal-day'){const d=a.dataset.d,its=(calMap(calAll())[d]||[]);S.modal={type:'calday'};
+    openModal(`${mhead(esc(parseD(d).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})))}<div class="mb">${its.map(i=>`<button class="up" data-act="cal-open" data-id="${i.id}"><span class="bar ${i.kind}"></span><span class="tt"><b dir="auto">${esc(i.title)}</b><small dir="auto">${esc(CAL_K[i.kind]+' · '+calDate(i)+(calSub(i)?' · '+calSub(i):''))}</small></span>${calCount(i)}</button>`).join('')}</div><div class="mf">${isAdmin()?`<button class="btn" data-act="cal-new" data-d="${d}" style="margin-inline-end:auto">+ Add on this day</button>`:''}<button class="btn" data-act="close">Close</button></div>`);return}
+  if(act==='cal-save'){const v={kind:$('#cl-kind').dataset.v,course:$('#cl-course').value||null,title:$('#cl-title').value.trim(),start_date:$('#cl-from').value,end_date:$('#cl-to').value||null,location:$('#cl-loc').value.trim()||null,notes:$('#cl-notes').value.trim()||null};
     if(!v.title||!v.start_date){toast('Enter the title and the start date');return}
     if(v.end_date&&v.end_date<v.start_date){toast('The end date is before the start date');return}
+    if(v.end_date===v.start_date)v.end_date=null;
     const mid=S.modal.id;a.disabled=true;
-    const ok=await guard(()=>mid?Q(S.sb.from('calendar_items').update(v).eq('id',mid)):Q(S.sb.from('calendar_items').insert({...v,created_by:S.me.id})),'Saved ✓');a.disabled=false;
-    if(ok){closeModal();const yy=+v.start_date.slice(0,4);if(!mid)S.cal.year=yy;await loadCal();render()}return}
+    const ok=await guard(()=>mid?Q(S.sb.from('calendar_items').update(v).eq('id',mid)):Q(S.sb.from('calendar_items').insert({...v,created_by:S.me.id})),mid?'Saved ✓':'Added to the calendar ✓');a.disabled=false;
+    if(ok){closeModal();const yy=+v.start_date.slice(0,4);if(!mid&&yy!==C.year){C.year=yy;C.month=+v.start_date.slice(5,7)-1}await loadCal();render()}return}
   if(act==='cal-del'){const mid=S.modal.id;if(!mid)return;if(!confirmInline(a))return;
     if(await guard(()=>Q(S.sb.from('calendar_items').delete().eq('id',mid)),'Deleted')){closeModal();await loadCal();render()}return}
 }
