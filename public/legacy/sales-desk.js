@@ -1543,7 +1543,7 @@ async function exportRoundXlsx(){
   const G=D.G||(D.G=roundGroups(D.ents,r.name));
   const block=es=>{const a=es.filter(e=>inRound(e)),b=es.filter(e=>!inRound(e));return [...a,null,null,'bar',...b]};
   if(src&&src.groups&&src.groups.length)src.groups.forEach(g=>{const pl=[];D.ents.forEach(e=>((e.cell_colors&&e.cell_colors.gt)||[]).forEach(q=>{if(q.t===g)pl.push({e,q})}));let list;
-    if(pl.length){list=[];pl.forEach(({e,q})=>list[q.r]={...e,_gq:q});const bar=(src.bars||{})[g];if(bar!=null&&!list[bar])list[bar]='bar';list=Array.from(list,x=>x||null)}else list=block(D.ents.filter(e=>locKey(e.location)===locKey(g)));
+    if(pl.length){list=[];pl.forEach(({e,q})=>list[q.r]={...e,_gq:q});const bar=(src.bars||{})[g];if(bar!=null&&!list[bar])list[bar]='bar';(((src.bars||{})._loose||{})[g]||[]).forEach(q=>{if(!list[q.r])list[q.r]={_gq:q}});list=Array.from(list,x=>x||null)}else list=block(D.ents.filter(e=>locKey(e.location)===locKey(g)));
     XL.utils.book_append_sheet(wb,build(list,false),nm(g))});
   else{G.tabs.forEach(t=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>G.tabOf(e)===t.key)),false),nm(t.label)));
   if(G.none.length)XL.utils.book_append_sheet(wb,build(block(G.none),false),nm(NONE_LBL))}
@@ -1566,15 +1566,15 @@ function readSyncTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])return 
     e.show_date=!!clean(raw[0]);if(e.booked_on)day=e.booked_on;else if(day)e.booked_on=day;
     const col=c=>{const x=ws[XLSX.utils.encode_cell({r,c})];return x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF'};
     const cs=[2,3,0].map(col).find(c=>SYNC_COL[c]);e.status=SYNC_COL[cs]||'Active';
-    const vv=raw.map(clean);const over={};for(let c=0;c<12;c++){const k=col(c);if(k!==baseCellColor(e.status,c,vv))over[c]=k}const meta={};if(Object.keys(over).length)meta.c=over;const rp=clean(raw[3]);if(rp&&rp!==e.phone)meta.ph=rp;e.cell_colors=Object.keys(meta).length?meta:null;
+    const vv=raw.map(clean);const over={};for(let c=0;c<12;c++){const k=col(c);if(k!==baseCellColor(e.status,c,vv))over[c]=k}const meta={};if(Object.keys(over).length)meta.c=over;const rp=clean(raw[3]);if(rp&&(rp!==e.phone||/^0/.test(rp)))meta.ph=rp;e.cell_colors=Object.keys(meta).length?meta:null;
     e.sort=++n;e.location=e.location?locKey(e.location):null;out.push(e)}
   return out}
 /* the sheet's group tabs keep their own order and a black bar before the people who left: remember where each person sits */
-function readGroupTabs(wb,groups,rows){const bars={};const byPh={};rows.forEach(e=>{const k=digits(e.phone);if(k)(byPh[k]=byPh[k]||[]).push(e)});
+function readGroupTabs(wb,groups,rows){const bars={};const loose={};bars._loose=loose;const byPh={};rows.forEach(e=>{const k=digits(e.phone);if(k)(byPh[k]=byPh[k]||[]).push(e)});
   (groups||[]).forEach(t=>{const ws=wb.Sheets[t];if(!ws||!ws['!ref'])return;const R=XLSX.utils.decode_range(ws['!ref']);
     for(let r=R.s.r;r<=R.e.r;r++){const a=ws[XLSX.utils.encode_cell({r,c:2})]||ws[XLSX.utils.encode_cell({r,c:0})];const k=a&&a.s&&a.s.fgColor&&a.s.fgColor.rgb?String(a.s.fgColor.rgb).slice(-6).toUpperCase():'';
       const ph=digits(clean((ws[XLSX.utils.encode_cell({r,c:3})]||{}).w||''));if(!ph&&k==='000000'&&bars[t]==null){bars[t]=r;continue}
-      const es=byPh[ph];if(!es)continue;const e=es.find(x=>!(x.cell_colors&&x.cell_colors.gt&&x.cell_colors.gt.some(q=>q.t===t)))||es[0];
+      const es=byPh[ph];if(!es){const v=[],c=[];for(let k=0;k<12;k++){const x=ws[XLSX.utils.encode_cell({r,c:k})];v.push(x?clean(x.w??String(x.v??'')):'');c.push(x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF')}if(v.some(Boolean))(loose[t]=loose[t]||[]).push({r,v,c});continue}const e=es.find(x=>!(x.cell_colors&&x.cell_colors.gt&&x.cell_colors.gt.some(q=>q.t===t)))||es[0];
       const gv=[],gc=[];for(let c=0;c<12;c++){const x=ws[XLSX.utils.encode_cell({r,c})];gv.push(x?clean(x.w??String(x.v??'')):'');gc.push(x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF')}
       while(gv.length&&gv[gv.length-1]==='')gv.pop();const q={t,r,v:gv};if(gc.some(c=>c!=='FFFFFF'))q.c=gc;const m=Object.assign({},e.cell_colors||{});m.gt=[...(m.gt||[]),q];e.cell_colors=m}});
   return bars}
