@@ -1602,6 +1602,33 @@ async function applySync(roundName,region,plan){const r=plan.round||await ensure
   return r}
 /* keep the rounds in step with their Google Sheets on their own: every few minutes while an admin has the system open,
    when the Rounds page opens, and right before an Excel export. New "Round N" tabs in a linked sheet become rounds by themselves. Never deletes. */
+/* course sheets laid out Name | Number | Agent | Method | Deposit | Full amount | Payment | Where | Mail | – | Comment (editing, graphic…):
+   people whose "where" says "round shahr …" belong to the next round; yellow = deferred in, red = withdrawn */
+const arDig=s=>String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+const GSYNC_COL={'FFFF00':'Deferred in','00FFFF':'Deferred in','FF0000':'Withdrawn','FF9900':'Deferred out','38761D':'Later start'};
+function gLoc(w){const s=clean(w)||'';const later=/shahr|شهر/i.test(s);const loc=/mohand|مهندس/i.test(s)?'Mohandsin':/online|اون\s*لاين|أون\s*لاين/i.test(s)?'online':(later?null:(s||null));return {later,loc}}
+function readGraphicTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])return [];const R=XLSX.utils.decode_range(ws['!ref']);const out=[];
+  for(let r=R.s.r;r<=R.e.r;r++){const raw=[];for(let c=0;c<=Math.min(R.e.c,15);c++){const x=ws[XLSX.utils.encode_cell({r,c})];raw.push(x?arDig(cellTxt(x)):'')}
+    const c=i=>clean(raw[i])||null;let ph=digits(raw[1]||'');if(!ph)continue;if(ph.length===10&&/^1/.test(ph))ph='0'+ph;
+    const col=i=>{const x=ws[XLSX.utils.encode_cell({r,c:i})];return x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():''};
+    const k=[0,1].map(col).find(x=>GSYNC_COL[x]);const dep=String(c(4)||'').replace(/[^\d.]/g,'');const g=gLoc(raw[7]);
+    const notes=[c(10),...raw.slice(11).map(clean).filter(Boolean),g.later?c(7):null].filter(Boolean).join(' / ')||null;
+    out.push({name:c(0),phone:ph,agent:c(2),received_on:c(3),deposit:dep===''?null:+dep,plan:[c(6),c(5)].filter(Boolean).join(' ')||null,location:g.loc,email:c(8),notes,status:GSYNC_COL[k]||'Active',booked_on:null,ref:null,show_date:null,cell_colors:null,_later:g.later})}
+  return out}
+async function syncGraphic(rid,src,roundName){const wb=await fetchSheetBook(src.url);if(!wb.Sheets[src.tab])return null;const rows=readGraphicTab(wb,src.tab);
+  const next=src.next||roundName.replace(/(\d+)(?!.*\d)/,n=>String(+n+1));
+  const parts=[[roundName,rows.filter(e=>!e._later)],[next,rows.filter(e=>e._later)]];parts.forEach(([,rs])=>rs.forEach((e,i)=>{e.sort=i+1;delete e._later}));
+  const rids={[roundName]:rid};let r2=await Q(S.sb.from('rounds').select('id').eq('name',next).maybeSingle());
+  if(!r2&&parts[1][1].length){r2=await ensureRound(next,'Cairo');const cur=(await Q(S.sb.from('rounds').select('course').eq('id',rid).single())).course;if(cur)await Q(S.sb.from('rounds').update({course:cur}).eq('id',r2.id))}
+  if(r2)rids[next]=r2.id;
+  /* someone moved between this round and the next in the sheet: move their row instead of adding a second one */
+  if(r2)for(const [rn,rs] of parts){const other=rn===roundName?next:roundName;const theirs=await all(()=>S.sb.from('round_entries').select('id,phone').eq('round_id',rids[other]));
+    const mine=new Set((await all(()=>S.sb.from('round_entries').select('phone').eq('round_id',rids[rn]))).map(x=>digits(x.phone)));const stay=new Set(parts.find(p=>p[0]===other)[1].map(e=>digits(e.phone)));
+    for(const e of rs){const k=digits(e.phone);if(mine.has(k)||stay.has(k))continue;const h=theirs.find(x=>digits(x.phone)===k);if(h){await Q(S.sb.from('round_entries').update({round_id:rids[rn],group_id:null}).eq('id',h.id));mine.add(k)}}}
+  let add=0,upd=0;for(const [rn,rs] of parts){if(!rs.length)continue;const plan=await planSync(rn,rs);if(!plan.round)continue;const r=plan.round;
+    const ins=plan.add.map(e=>({...e,group_id:matchGroup(r.name,e.location),round_id:r.id,source:'sync',updated_by:S.me.id}));if(ins.length)await Q(S.sb.from('round_entries').insert(ins));
+    for(const u of plan.upd)await Q(S.sb.from('round_entries').update({...u.patch,source:'sync',updated_by:S.me.id}).eq('id',u.h.id));add+=plan.add.length;upd+=plan.upd.length}
+  return {add,upd}}
 async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src.url);if(!wb.Sheets[src.tab])return null;const rows=readSyncTab(wb,src.tab);
   const locs=new Set(rows.map(e=>locKey(e.location)).filter(Boolean));const groups=wb.SheetNames.filter(n=>n!==src.tab&&locs.has(locKey(n)));const bars=readGroupTabs(wb,groups,rows);
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
@@ -1610,9 +1637,9 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;if(!force&&Date.now()-(S._asLast||0)<4*60e3)return;
   const m=setting('round_sync',{})||{};if(!Object.keys(m).length)return;S._asBusy=true;let add=0,upd=0,made=[];
   try{delete S._books;const rounds=await Q(S.sb.from('rounds').select('id,name,course,region'));const byId=Object.fromEntries(rounds.map(r=>[r.id,r]));
-    for(const [rid,src] of Object.entries(m)){const r=byId[rid];if(!r||!src||!src.url)continue;try{const x=await syncOneRound(rid,src,r.name);if(x){add+=x.add;upd+=x.upd}}catch(e){console.warn('round sync',r.name,e)}}
+    for(const [rid,src] of Object.entries(m)){const r=byId[rid];if(!r||!src||!src.url)continue;try{const x=src.layout==='graphic'?await syncGraphic(rid,src,r.name):await syncOneRound(rid,src,r.name);if(x){add+=x.add;upd+=x.upd}}catch(e){console.warn('round sync',r.name,e)}}
     /* new round tabs ("Round 44") in a sheet we already follow */
-    const urls=[...new Set(Object.values(m).map(x=>x&&x.url).filter(Boolean))];
+    const urls=[...new Set(Object.values(m).filter(x=>x&&x.layout!=='graphic').map(x=>x&&x.url).filter(Boolean))];
     for(const url of urls){try{const wb=await fetchSheetBook(url);const tabs=new Set(Object.values(setting('round_sync',{})).filter(x=>x&&x.url===url).map(x=>x.tab));
       const sib=rounds.find(r=>m[r.id]&&m[r.id].url===url&&r.course);
       for(const t of wb.SheetNames.filter(n=>/^round\s*\d+$/i.test(n.trim())&&!tabs.has(n))){if(rounds.some(r=>locKey(r.name)===locKey(t)&&m[r.id]))continue;
