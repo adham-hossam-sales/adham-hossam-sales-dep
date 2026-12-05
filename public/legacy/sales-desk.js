@@ -872,7 +872,7 @@ async function callModal(id){
      <div class="hint" id="c-fu-h">Pick a time and it pops up as a reminder when it comes. Same day is fine.</div></div></div>
    <div id="res-box" class="card" style="background:var(--bg);display:none"><h3 style="margin-bottom:10px">Reservation details</h3>
     <div class="row"><div class="field"><label for="r-course">Course</label><select class="inp" id="r-course" data-act-ch="r-course">${courseNames().map(c=>`<option ${c===l.course?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
-     <div class="field"><label for="r-group">Round / group <i>*</i></label><select class="inp" id="r-group" data-act-ch="r-group">${groupOptions(l.course,true)}</select>${isAdmin()?'<a href="#config" class="hint" data-act="close">+ Add a new group in Settings</a>':''}</div></div>
+     <div class="field"><label for="r-group">Round / group <i>*</i></label><select class="inp" id="r-group" data-act-ch="r-group">${groupOptions(courseNames().includes(l.course)?l.course:courseNames()[0],true)}</select>${isAdmin()?'<a href="#config" class="hint" data-act="close">+ Add a new group in Settings</a>':''}</div></div>
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-att">Attendance</label><select class="inp" id="r-att"><option>Offline</option><option>Online</option></select></div>
      <div class="field"><label for="r-amt">Amount paid (EGP) <i>*</i></label><input class="inp num" type="number" min="0" id="r-amt" placeholder="${course&&course.price?course.price:''}"></div></div>
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-pay">Payment</label><select class="inp" id="r-pay"><option>Deposit</option><option>Full</option></select></div>
@@ -889,7 +889,7 @@ async function callModal(id){
    <details><summary style="cursor:pointer;font-weight:600">History (${F.events.length})</summary><div class="timeline" style="margin-top:8px;max-height:260px;overflow:auto">${F.events.slice().reverse().map(eventLine).join('')}</div></details>
   </div><div class="mf"><button class="btn pri" data-act="save-call" data-id="${l.id}">Save</button><button class="btn" data-act="close">Cancel</button></div>`);
 }
-function groupOptions(course,withRounds){const gs=S.groups.filter(g=>g.active&&(!course||!g.course||g.course===course));
+function groupOptions(course,withRounds){const gs=S.groups.filter(g=>g.active&&!!course&&g.course===course);
   const byR={};gs.forEach(g=>{const k=locKey(g.name);(byR[k]=byR[k]||[]).push(g)});const names=Object.keys(byR).sort((a,b)=>rnum(b)-rnum(a)||a.localeCompare(b));
   const gl=g=>[g.location,g.schedule].filter(Boolean).join(' · ')||g.name;
   return `<option value="">${gs.length?(withRounds?'— Pick the round —':'— Decide later —'):'— No groups for this course yet —'}</option>${names.map(n=>`<optgroup label="${esc(n)}">${withRounds?`<option value="r:${esc(n)}">${esc(n)} · place not chosen yet</option>`:''}${byR[n].sort((a,b)=>gl(a).localeCompare(gl(b))).map(g=>{const st=seatOf(g);return `<option value="${g.id}" data-mode="${esc(g.mode||'')}" ${st.full?'disabled':''}>${esc(n)} · ${esc(gl(g))}${g.start_date?' · starts '+fmtDay(g.start_date):''}${st.full?' · FULL':st.cap?` · ${st.left} seat${st.left===1?'':'s'} left`:''}</option>`}).join('')}</optgroup>`).join('')}`}
@@ -1076,7 +1076,7 @@ async function syncGroupsFromRounds(){
 function groupModal(id,roundName){
   const g=id?S.groups.find(x=>x.id===+id):{active:true,mode:'Offline',course:S.gf&&S.gf.course||'',name:roundName||''};if(!id&&roundName){const o=S.groups.find(x=>locKey(x.name)===roundName);if(o)g.course=o.course}S.modal={type:'grp',id:id?+id:null};
   openModal(`${mhead(id?'Edit group':'New group')}<div class="mb">
-   <div class="row"><div class="field"><label for="g-course">Course</label><select class="inp" id="g-course"><option value="">Any course</option>${S.courses.map(c=>`<option ${g.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+   <div class="row"><div class="field"><label for="g-course">Course <i>*</i></label><select class="inp" id="g-course"><option value="">— Pick the course —</option>${S.courses.map(c=>`<option ${g.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div class="field"><label for="g-name">Round <i>*</i></label><input class="inp" id="g-name" value="${esc(g.name||'')}" placeholder="Round 41" autofocus></div></div>
    <div class="row"><div class="field"><label for="g-loc">Location</label><input class="inp ar" dir="auto" id="g-loc" value="${esc(g.location||'')}" placeholder="مدينة نصر / التجمع / Online"></div>
     <div class="field"><label for="g-sch">Days & time</label><input class="inp ar" dir="auto" id="g-sch" value="${esc(g.schedule||'')}" placeholder="الجمعة الساعة 5"></div></div>
@@ -1088,7 +1088,7 @@ function groupModal(id,roundName){
   </div><div class="mf"><button class="btn pri" data-act="grp-save">${id?'Save':'Add group'}</button><button class="btn" data-act="close">Cancel</button></div>`);
 }
 async function saveGroup(){
-  const m=S.modal;const v={course:$('#g-course').value||null,name:$('#g-name').value.trim(),location:$('#g-loc').value.trim()||null,schedule:$('#g-sch').value.trim()||null,mode:$('#g-mode').value,start_date:$('#g-start').value||null,capacity:$('#g-cap').value===''?null:+$('#g-cap').value,active:$('#g-active').checked};
+  const m=S.modal;if(!$('#g-course').value){toast('Pick the course this group belongs to');$('#g-course').focus();return}const v={course:$('#g-course').value||null,name:$('#g-name').value.trim(),location:$('#g-loc').value.trim()||null,schedule:$('#g-sch').value.trim()||null,mode:$('#g-mode').value,start_date:$('#g-start').value||null,capacity:$('#g-cap').value===''?null:+$('#g-cap').value,active:$('#g-active').checked};
   if(!v.name){toast('Write the round name, for example Round 43');return}
   if(await guard(()=>m.id?Q(S.sb.from('groups').update(v).eq('id',m.id)):Q(S.sb.from('groups').insert(v)),m.id?'Group saved ✓':'Group added ✓')){closeModal();loadView()}
 }
