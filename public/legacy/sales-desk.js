@@ -1,3 +1,4 @@
+
 "use strict";
 /* ================= constants ================= */
 const CFG=window.SALES_DESK_CONFIG||{};
@@ -1650,7 +1651,7 @@ async function roundsClick(act,a,id){
 async function loadTeam(){await loadRef()}
 function teamView(){
   const list=Object.values(S.profiles).sort((a,b)=>(b.active-a.active)||a.role.localeCompare(b.role)||a.name.localeCompare(b.name));
-  return `<div class="head"><div><h1>Team & Accounts</h1><div class="sub">Create an account for each person with their own email and password. Send them the link with their login. Deactivate an account the day they leave.</div></div><div class="sp"></div><button class="btn" data-act="copy-link">Copy system link</button><button class="btn pri" data-act="st-new">+ New account</button></div>
+  return `<div class="head"><div><h1>Team & Accounts</h1><div class="sub">Create an account for each person with their own email and password. Send them the link with their login. Deactivate an account the day they leave.</div></div><div class="sp"></div><button class="btn" data-act="copy-link">Copy system link</button><button class="btn" data-act="bulk-new">Create sales team accounts</button><button class="btn pri" data-act="st-new">+ New account</button></div>
   <div class="tbl-wrap"><table class="cards"><thead><tr><th>Name</th><th>Email</th><th>Mobile</th><th>Role</th><th>Team leader</th><th>Start date</th><th>End date</th><th>Status</th><th></th></tr></thead><tbody>
   ${list.map(p=>`<tr><td data-l="Name"><b class="ar">${esc(p.name)}</b>${p.intern?' <span class="pill accent">Intern</span>':''}</td><td data-l="Email">${esc(p.email||'—')}</td><td data-l="Mobile" class="num">${esc(p.phone||'—')}</td><td data-l="Role">${ROLES[p.role]}</td><td data-l="Team leader" class="ar">${p.tl_id?esc(pname(p.tl_id)):'—'}</td>
    <td data-l="Start date" class="num">${fmtDay(p.start_date)}</td><td data-l="End date" class="num">${p.end_date?fmtDay(p.end_date):'—'}</td><td data-l="Status">${p.active?'<span class="pill green">Active</span>':'<span class="pill red">Deactivated</span>'}</td>
@@ -1676,6 +1677,44 @@ function staffModal(id){
      `<div class="row"><span>Account is <span class="pill red">Deactivated</span> since ${fmtDay(p.end_date)}</span><div class="sp"></div><button class="btn good sm" data-act="st-activate" data-id="${id}">Reactivate</button></div>`}
     <div class="row" style="margin-top:10px"><label class="hint" for="s-newpw">New password</label><input class="inp" id="s-newpw" placeholder="8+ characters" style="flex:1"><button class="btn sm" data-act="st-setpw" data-id="${id}">Set password</button></div></div>`:''}
   </div><div class="mf"><button class="btn pri" data-act="st-save">${id?'Save':'Create account'}</button><button class="btn" data-act="close">Cancel</button></div>`);
+}
+const BULK_TEAM=[['Omnia Nasser','tl'],['Abdullah Alaa','agent'],['Yousef Salah','agent'],['Nour Abdelaziz','agent'],['Kholoud','agent'],['Mayada Mohamed','agent'],['Omar Zein','tl'],['Marwa Sabaai','agent'],['Omar Azzam','tl'],['Ehsan Ahmed','agent'],['Zeina Hesham','agent'],['Nada Mostafa','agent'],['Alaa Mahmoud','agent']];
+function bulkEmail(n){return n.toLowerCase().replace(/[^a-z0-9]/g,'')+'@adham.com'}
+function bulkModal(){
+  const have=new Set(Object.values(S.profiles).map(p=>(p.email||'').toLowerCase()));
+  S.modal={type:'bulk'};
+  openModal(`${mhead('Create sales team accounts')}<div class="mb">
+   <p class="hint">One account per person: email = first name + father's name @adham.com. Fix any name before creating. Rows whose email already has an account are skipped.</p>
+   <div class="tbl-wrap"><table><thead><tr><th></th><th>Name</th><th>Email (login)</th><th>Role</th></tr></thead><tbody>
+   ${BULK_TEAM.map(([n,r],i)=>{const e=bulkEmail(n),ex=have.has(e);return `<tr><td><input type="checkbox" class="bk-on" data-i="${i}" ${ex?'disabled':'checked'}></td><td><input class="inp bk-name" data-i="${i}" value="${esc(n)}"></td><td><input class="inp bk-email" data-i="${i}" value="${esc(e)}">${ex?' <span class="pill">exists</span>':''}</td><td><select class="inp bk-role" data-i="${i}">${['agent','tl'].map(k=>`<option value="${k}" ${k===r?'selected':''}>${ROLES[k]}</option>`).join('')}</select></td></tr>`}).join('')}
+   </tbody></table></div>
+   <div class="field" style="margin-top:12px"><label for="bk-pw">Password for everyone (8+ characters) <i>*</i></label><input class="inp" id="bk-pw" autocomplete="off"><div class="hint">Each person can change it after signing in (Change my password).</div></div>
+   <div id="bk-out"></div></div>
+   <div class="mf"><button class="btn pri" data-act="bulk-go">Create accounts</button><button class="btn" data-act="close">Close</button></div>`,true);
+  [...document.querySelectorAll('.bk-name')].forEach(el=>el.addEventListener('input',()=>{const m=$(`.bk-email[data-i="${el.dataset.i}"]`);if(m)m.value=bulkEmail(el.value)}));
+}
+async function bulkCreate(){
+  const pw=$('#bk-pw').value.trim();if(pw.length<8){toast('Password must be 8+ characters');return}
+  const rows=[...document.querySelectorAll('.bk-on')].filter(c=>c.checked).map(c=>{const i=c.dataset.i;return {i,name:$(`.bk-name[data-i="${i}"]`).value.trim(),email:$(`.bk-email[data-i="${i}"]`).value.trim().toLowerCase(),role:$(`.bk-role[data-i="${i}"]`).value}}).filter(r=>r.name&&r.email);
+  if(!rows.length){toast('Nothing selected');return}
+  const btn=$('[data-act="bulk-go"]');btn.disabled=true;const out=$('#bk-out');const ok=[],bad=[];
+  for(const r of rows){
+    out.innerHTML=`<p class="hint">Creating ${esc(r.name)}… (${ok.length+bad.length+1}/${rows.length})</p>`;
+    try{
+      const tmp=supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'sd-bulk-'+Date.now()}});
+      const {data,error}=await tmp.auth.signUp({email:r.email,password:pw});if(error)throw error;
+      const u=data.user;if(!u||(u.identities&&u.identities.length===0))throw new Error('email already has an account');
+      await tmp.auth.signOut().catch(()=>{});
+      const {error:ce}=await S.sb.rpc('admin_confirm_user',{p_user:u.id});if(ce)throw ce;
+      await Q(S.sb.from('profiles').insert({id:u.id,name:r.name,email:r.email,role:r.role,start_date:today(),takes_calls:true}));
+      ok.push(r);const c=$(`.bk-on[data-i="${r.i}"]`);if(c){c.checked=false;c.disabled=true}
+    }catch(e){console.error(e);bad.push(r.name+': '+errMsg(e))}
+    await new Promise(z=>setTimeout(z,400));
+  }
+  await loadRef();
+  const msg=`${brand().name}\n${location.origin+location.pathname}\nPassword: ${pw}\n\n`+ok.map(r=>`${r.name}: ${r.email}`).join('\n');S._cred=msg;
+  out.innerHTML=`<div class="card" style="background:var(--bg);margin-top:12px"><b>${ok.length} created</b>${bad.length?`, <span style="color:var(--bad)">${bad.length} failed</span><div class="hint">${bad.map(esc).join('<br>')}</div>`:''}<pre style="white-space:pre-wrap;margin:8px 0 0">${esc(msg)}</pre><button class="btn sm" data-act="copy-cred" style="margin-top:8px">Copy login details</button></div>`;
+  btn.disabled=false;
 }
 async function createAccount(){
   const name=$('#s-name').value.trim(),email=$('#s-email').value.trim().toLowerCase(),pw=$('#s-pw').value.trim();
@@ -2259,6 +2298,8 @@ document.addEventListener('click',async e=>{
   // team
   else if(act==='copy-link')copyText(location.origin+location.pathname);
   else if(act==='st-new'){S.modal=null;staffModal(null)}
+  else if(act==='bulk-new')bulkModal();
+  else if(act==='bulk-go')bulkCreate();
   else if(act==='st-edit'){S.modal=null;staffModal(id)}
   else if(act==='gen-pw'){$('#s-pw').value=genPassword()}
   else if(act==='copy-cred')copyText(S._cred||'');
