@@ -1617,7 +1617,9 @@ async function roundsClick(act,a,id){
   else if(act==='rd-save-round'){const name=$('#ro-name').value.trim();if(!name){toast('Give the round a name');return}
     const v={name,region:$('#ro-region').value,course:$('#ro-course').value||null,status:$('#ro-status').value,notes:$('#ro-notes').value.trim()||null};const mid=S.modal.id;
     if(await guard(()=>mid?Q(S.sb.from('rounds').update(v).eq('id',mid)):Q(S.sb.from('rounds').insert(v)),'Round saved ✓')){closeModal();loadView()}}
-  else if(act==='rd-del-round'){if(a.dataset.sure!=='1'){a.dataset.sure='1';a.textContent='Click again to delete the round and all its rows';return}
+  else if(act==='rd-del-round'){const c=(await S.sb.from('round_entries').select('id',{count:'exact',head:true}).eq('round_id',+id)).count||0;
+    if(c){toast(`This round still has ${c} rows. Move or delete them first — a round with rows can't be deleted, so no data is lost by mistake.`);return}
+    if(a.dataset.sure!=='1'){a.dataset.sure='1';a.textContent='Click again to delete this empty round';return}
     if(await guard(()=>Q(S.sb.from('rounds').delete().eq('id',+id)),'Round deleted')){closeModal();S.rd.round=null;loadView()}}
   else if(act==='rd-entry')entryModal(+id);
   else if(act==='rd-add')entryModal(null);
