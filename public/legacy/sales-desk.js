@@ -1531,10 +1531,11 @@ async function exportRoundXlsx(){
   const base={font:{name:'Arial',sz:12},alignment:{horizontal:'center',vertical:'bottom',wrapText:true}};
   const fill=rgb=>({fill:{patternType:'solid',fgColor:{rgb}}});
   const build=(list,main)=>{let prev=null;const rows=list.map(e=>{if(!e||e==='bar')return {e};const show=main?(e.show_date!=null?(e.show_date?e.booked_on||'':''):(e.booked_on&&e.booked_on!==prev?e.booked_on:'')):'';if(main)prev=e.booked_on||prev;
+      const gcp=!main&&e.cell_colors&&e.cell_colors.gv;if(gcp){const v=[...gcp];while(v.length<12)v.push('');return {e,v:v.map((x,i)=>i===1||i===3||i===4?num(x):x),gc:e.cell_colors.gc||Array(12).fill('FFFFFF')}}
       return {e,v:[show,e.ref||'',e.name||'',e.cell_colors&&e.cell_colors.ph?num(e.cell_colors.ph):ph(e.phone),e.deposit??'',e.received_on||'',e.agent||'',e.location||'',e.plan||'',e.notes||'',e.email||'',''].map((x,i)=>i===1||i===4?num(x):x)}});
     const ws=XL.utils.aoa_to_sheet(rows.map(x=>x.v||[]).concat(rows.length?[]:[[]]));ws['!cols']=W;
     if(X)rows.forEach((x,ri)=>{for(let ci=0;ci<12;ci++){const a=XL.utils.encode_cell({r:ri,c:ci});if(!ws[a])ws[a]={t:'s',v:''};let st={...base};
-      if(x.e==='bar')st={...st,...fill('000000')};else if(x.e){const c=XCOL[x.e.status];if(c)st={...st,...fill(c)};else if(main&&ci===0&&x.v[0])st={...st,...fill('B6D7A8')};else if(main&&ci===10&&x.v[10])st={...st,...fill('A4C2F4')};const o=main&&x.e.cell_colors&&x.e.cell_colors.c&&x.e.cell_colors.c[ci];if(o)st={...st,...fill(o)}}
+      if(x.e==='bar')st={...st,...fill('000000')};else if(x.gc){if(x.gc[ci]&&x.gc[ci]!=='FFFFFF')st={...st,...fill(x.gc[ci])}}else if(x.e){const c=XCOL[x.e.status];if(c)st={...st,...fill(c)};else if(main&&ci===0&&x.v[0])st={...st,...fill('B6D7A8')};else if(main&&ci===10&&x.v[10])st={...st,...fill('A4C2F4')};const o=main&&x.e.cell_colors&&x.e.cell_colors.c&&x.e.cell_colors.c[ci];if(o)st={...st,...fill(o)}}
       ws[a].s=st}});
     const end=Math.max(rows.length-1,0);ws['!ref']=XL.utils.encode_range({s:{r:0,c:0},e:{r:end,c:11}});return ws};
   const wb=XL.utils.book_new();const used=new Set();const nm=s=>{let k0=String(s).replace(/[\\\/\?\*\[\]:]/g,' ').slice(0,31).trim()||'Sheet';let k=k0,i=2;while(used.has(k)){k=k0.slice(0,28)+' '+i++}used.add(k);return k};
@@ -1573,14 +1574,17 @@ function readGroupTabs(wb,groups,rows){const bars={};const byPh={};rows.forEach(
   (groups||[]).forEach(t=>{const ws=wb.Sheets[t];if(!ws||!ws['!ref'])return;const R=XLSX.utils.decode_range(ws['!ref']);
     for(let r=R.s.r;r<=R.e.r;r++){const a=ws[XLSX.utils.encode_cell({r,c:2})]||ws[XLSX.utils.encode_cell({r,c:0})];const k=a&&a.s&&a.s.fgColor&&a.s.fgColor.rgb?String(a.s.fgColor.rgb).slice(-6).toUpperCase():'';
       const ph=digits(clean((ws[XLSX.utils.encode_cell({r,c:3})]||{}).w||''));if(!ph&&k==='000000'&&bars[t]==null){bars[t]=r;continue}
-      const es=byPh[ph];if(!es)continue;const e=es.find(x=>!(x.cell_colors&&x.cell_colors.g))||es[0];e.cell_colors=Object.assign({},e.cell_colors||{},{g:t,gr:r})}});
+      const es=byPh[ph];if(!es)continue;const e=es.find(x=>!(x.cell_colors&&x.cell_colors.g))||es[0];
+      const gv=[],gc=[];for(let c=0;c<12;c++){const x=ws[XLSX.utils.encode_cell({r,c})];gv.push(x?clean(x.w??String(x.v??'')):'');gc.push(x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF')}
+      while(gv.length&&gv[gv.length-1]==='')gv.pop();const m={g:t,gr:r,gv};if(gc.some(c=>c!=='FFFFFF'))m.gc=gc;e.cell_colors=Object.assign({},e.cell_colors||{},m)}});
   return bars}
+const canon=v=>v&&typeof v==='object'&&!Array.isArray(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v??null);
 async function planSync(roundName,rows){const r=await Q(S.sb.from('rounds').select('*').eq('name',roundName).maybeSingle());
   const have=r?await all(()=>S.sb.from('round_entries').select('*').eq('round_id',r.id)):[];
   const pool={};have.forEach(h=>{const k=digits(h.phone)||('n:'+clean(h.name));(pool[k]=pool[k]||[]).push(h)});Object.values(pool).forEach(a=>a.sort((x,y)=>(x.sort??1e9)-(y.sort??1e9)));
   const add=[],upd=[],same=[];const used=new Set();
   rows.forEach(e=>{const k=digits(e.phone)||('n:'+clean(e.name));const h=(pool[k]||[]).find(x=>!used.has(x.id));
-    if(!h){add.push(e);return}used.add(h.id);const patch={};SYNC_F.forEach(f=>{const a=e[f]??null,b=h[f]??null;if(JSON.stringify(a)!==JSON.stringify(b)&&String(a??'')!==String(b??''))patch[f]=a});
+    if(!h){add.push(e);return}used.add(h.id);const patch={};SYNC_F.forEach(f=>{const a=e[f]??null,b=h[f]??null;const obj=(a&&typeof a==='object')||(b&&typeof b==='object');if(obj?canon(a)!==canon(b):String(a??'')!==String(b??''))patch[f]=a});
     if(patch.location!==undefined)patch.group_id=matchGroup(roundName,e.location);
     Object.keys(patch).length?upd.push({h,patch}):same.push(h)});
   const extra=have.filter(h=>!used.has(h.id));return {round:r,add,upd,same,extra}}
