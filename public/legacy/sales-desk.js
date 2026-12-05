@@ -1526,12 +1526,12 @@ async function exportRoundXlsx(){
   /* same look as the Google round sheet: Arial 12, centred, wrapped; the status colour fills the whole row; on active rows the day's date cell is light green and the e-mail light blue */
   const src=(setting('round_sync',{})||{})[r.id];const have=new Set(D.ents.map(e=>digits(e.phone)).filter(Boolean));moved=src?[]:moved.filter(e=>!have.has(digits(e.phone)));
   const num=v=>{const t=String(v??'').trim();return /^\d+$/.test(t)&&t.length<16?+t:t};
-  const ph=p=>{const d=String(p||'').replace(/[^\d]/g,'');return /^01\d{9}$/.test(d)?+d.slice(1):String(p||'').replace(/^0(?=1\d{9}\b)/,'')};
+  const ph=p=>{const t=String(p||'').trim();return /^01\d{9}$/.test(t)?+t.slice(1):t};
   const W=[53,67,187,122,74,142,119,163,164,236,344,100].map(px=>({wpx:px}));
   const base={font:{name:'Arial',sz:12},alignment:{horizontal:'center',vertical:'bottom',wrapText:true}};
   const fill=rgb=>({fill:{patternType:'solid',fgColor:{rgb}}});
   const build=(list,main)=>{let prev=null;const rows=list.map(e=>{if(!e||e==='bar')return {e};const show=main?(e.show_date!=null?(e.show_date?e.booked_on||'':''):(e.booked_on&&e.booked_on!==prev?e.booked_on:'')):'';if(main)prev=e.booked_on||prev;
-      const gcp=!main&&e.cell_colors&&e.cell_colors.gv;if(gcp){const v=[...gcp];while(v.length<12)v.push('');return {e,v:v.map((x,i)=>i===1||i===3||i===4?num(x):x),gc:e.cell_colors.gc||Array(12).fill('FFFFFF')}}
+      const gq=!main&&e._gq;if(gq){const v=[...gq.v];while(v.length<12)v.push('');return {e,v:v.map((x,i)=>i===1||i===3||i===4?num(x):x),gc:gq.c||Array(12).fill('FFFFFF')}}
       return {e,v:[show,e.ref||'',e.name||'',e.cell_colors&&e.cell_colors.ph?num(e.cell_colors.ph):ph(e.phone),e.deposit??'',e.received_on||'',e.agent||'',e.location||'',e.plan||'',e.notes||'',e.email||'',''].map((x,i)=>i===1||i===4?num(x):x)}});
     const ws=XL.utils.aoa_to_sheet(rows.map(x=>x.v||[]).concat(rows.length?[]:[[]]));ws['!cols']=W;
     if(X)rows.forEach((x,ri)=>{for(let ci=0;ci<12;ci++){const a=XL.utils.encode_cell({r:ri,c:ci});if(!ws[a])ws[a]={t:'s',v:''};let st={...base};
@@ -1542,8 +1542,8 @@ async function exportRoundXlsx(){
   XL.utils.book_append_sheet(wb,build([...moved,...D.ents],true),nm(r.name));
   const G=D.G||(D.G=roundGroups(D.ents,r.name));
   const block=es=>{const a=es.filter(e=>inRound(e)),b=es.filter(e=>!inRound(e));return [...a,null,null,'bar',...b]};
-  if(src&&src.groups&&src.groups.length)src.groups.forEach(g=>{const es=D.ents.filter(e=>e.cell_colors&&e.cell_colors.g===g);let list;
-    if(es.length){list=[];es.forEach(e=>list[e.cell_colors.gr]=e);const bar=(src.bars||{})[g];if(bar!=null&&!list[bar])list[bar]='bar';list=Array.from(list,x=>x||null)}else list=block(D.ents.filter(e=>locKey(e.location)===locKey(g)));
+  if(src&&src.groups&&src.groups.length)src.groups.forEach(g=>{const pl=[];D.ents.forEach(e=>((e.cell_colors&&e.cell_colors.gt)||[]).forEach(q=>{if(q.t===g)pl.push({e,q})}));let list;
+    if(pl.length){list=[];pl.forEach(({e,q})=>list[q.r]={...e,_gq:q});const bar=(src.bars||{})[g];if(bar!=null&&!list[bar])list[bar]='bar';list=Array.from(list,x=>x||null)}else list=block(D.ents.filter(e=>locKey(e.location)===locKey(g)));
     XL.utils.book_append_sheet(wb,build(list,false),nm(g))});
   else{G.tabs.forEach(t=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>G.tabOf(e)===t.key)),false),nm(t.label)));
   if(G.none.length)XL.utils.book_append_sheet(wb,build(block(G.none),false),nm(NONE_LBL))}
@@ -1574,9 +1574,9 @@ function readGroupTabs(wb,groups,rows){const bars={};const byPh={};rows.forEach(
   (groups||[]).forEach(t=>{const ws=wb.Sheets[t];if(!ws||!ws['!ref'])return;const R=XLSX.utils.decode_range(ws['!ref']);
     for(let r=R.s.r;r<=R.e.r;r++){const a=ws[XLSX.utils.encode_cell({r,c:2})]||ws[XLSX.utils.encode_cell({r,c:0})];const k=a&&a.s&&a.s.fgColor&&a.s.fgColor.rgb?String(a.s.fgColor.rgb).slice(-6).toUpperCase():'';
       const ph=digits(clean((ws[XLSX.utils.encode_cell({r,c:3})]||{}).w||''));if(!ph&&k==='000000'&&bars[t]==null){bars[t]=r;continue}
-      const es=byPh[ph];if(!es)continue;const e=es.find(x=>!(x.cell_colors&&x.cell_colors.g))||es[0];
+      const es=byPh[ph];if(!es)continue;const e=es.find(x=>!(x.cell_colors&&x.cell_colors.gt&&x.cell_colors.gt.some(q=>q.t===t)))||es[0];
       const gv=[],gc=[];for(let c=0;c<12;c++){const x=ws[XLSX.utils.encode_cell({r,c})];gv.push(x?clean(x.w??String(x.v??'')):'');gc.push(x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF')}
-      while(gv.length&&gv[gv.length-1]==='')gv.pop();const m={g:t,gr:r,gv};if(gc.some(c=>c!=='FFFFFF'))m.gc=gc;e.cell_colors=Object.assign({},e.cell_colors||{},m)}});
+      while(gv.length&&gv[gv.length-1]==='')gv.pop();const q={t,r,v:gv};if(gc.some(c=>c!=='FFFFFF'))q.c=gc;const m=Object.assign({},e.cell_colors||{});m.gt=[...(m.gt||[]),q];e.cell_colors=m}});
   return bars}
 const canon=v=>v&&typeof v==='object'&&!Array.isArray(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v??null);
 async function planSync(roundName,rows){const r=await Q(S.sb.from('rounds').select('*').eq('name',roundName).maybeSingle());
