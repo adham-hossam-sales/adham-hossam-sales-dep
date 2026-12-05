@@ -207,10 +207,16 @@ async function doSetup(){
 }
 async function logout(){if(S.modal?.type==='forcepw')closeModal();await S.sb.auth.signOut();S.me=null;S.rem=null;S.session=null;S.d={};location.hash='';await checkAdmin();render()}
 
+/* ================= admin-only pages & import/export ================= */
+const ADMIN_VIEWS=['import','refunds','calendar','attendance'];
+const ADMIN_ACTS=['leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
+const ADMIN_SEL=ADMIN_ACTS.map(a=>`[data-act="${a}"]`).concat(['a[href="#import"]']).join(',');
+function viewAllowed(v){return isAdmin()||!ADMIN_VIEWS.includes(v)||(v==='refunds'&&S.me&&S.me.role==='finance')}
+function stripAdminOnly(el){if(!el||isAdmin())return;el.querySelectorAll(ADMIN_SEL).forEach(x=>x.remove())}
 /* ================= render ================= */
 function render(){
   const root=$('#root');const ae=document.activeElement;const fid=ae&&ae.id&&root.contains(ae)?ae.id:null;let ss=null;try{ss=fid?ae.selectionStart:null}catch(_){}
-  root.innerHTML=view();
+  root.innerHTML=view();stripAdminOnly(root);
   if(fid){const el=document.getElementById(fid);if(el){el.focus();try{if(ss!=null)el.setSelectionRange(ss,ss)}catch(_){}}}
 }
 function view(){
@@ -224,6 +230,7 @@ function view(){
     [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
   if(me.role!=='admin'&&me.role!=='ops'&&me.role!=='finance'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
   navs.push(['calendar','Calendar']);
+  for(let i=navs.length-1;i>=0;i--)if(!viewAllowed(navs[i][0]))navs.splice(i,1);
   if(!navs.find(n=>n[0]===S.view))S.view=navs[0][0];
   const showPeriod=['dashboard','leads','reservations','insights'].includes(S.view)||(S.view==='reports'&&S.rf.tab==='sum');
   return `<div class="app">
@@ -270,7 +277,7 @@ function authView(){
   </div></div>`;
 }
 async function loadView(){
-  if(!S.me)return;if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
+  if(!S.me)return;if(!viewAllowed(S.view))S.view=S.me.role==='agent'?'leads':'dashboard';if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
   try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds,calendar:loadCal}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
@@ -2153,7 +2160,7 @@ function offView(){
 }
 
 /* ================= modal ================= */
-function openModal(html,wide){$('#modal-root').innerHTML=`<div class="overlay" data-act="bg"><div class="modal ${wide?'wide':''}" role="dialog" aria-modal="true">${html}</div></div>`;const f=$('#modal-root [autofocus]');if(f)f.focus()}
+function openModal(html,wide){$('#modal-root').innerHTML=`<div class="overlay" data-act="bg"><div class="modal ${wide?'wide':''}" role="dialog" aria-modal="true">${html}</div></div>`;stripAdminOnly($('#modal-root'));const f=$('#modal-root [autofocus]');if(f)f.focus()}
 function closeModal(){$('#modal-root').innerHTML='';S.modal=null}
 const mhead=t=>`<div class="mh"><h2>${t}</h2><button class="btn ghost sm" data-act="close" aria-label="Close">✕</button></div>`;
 
@@ -2218,6 +2225,7 @@ document.addEventListener('change',async e=>{
 document.addEventListener('click',async e=>{
   const a=e.target.closest('[data-act]');if(!a)return;
   const act=a.dataset.act,id=a.dataset.id;
+  if(ADMIN_ACTS.includes(act)&&!isAdmin()){toast('Only admins can import or export');return}
   if(act==='noop'){e.stopPropagation();return}
   if(act==='chip'){a.closest('.chip').classList.toggle('on',a.checked);return}
   if(act==='bg'){if(e.target===a&&S.modal?.type!=='forcepw')closeModal();return}
