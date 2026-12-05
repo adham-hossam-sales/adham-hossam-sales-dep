@@ -1679,6 +1679,7 @@ function staffModal(id){
   </div><div class="mf"><button class="btn pri" data-act="st-save">${id?'Save':'Create account'}</button><button class="btn" data-act="close">Cancel</button></div>`);
 }
 const BULK_TEAM=[['Omnia Nasser','tl'],['Abdullah Alaa','agent'],['Yousef Salah','agent'],['Nour Abdelaziz','agent'],['Kholoud','agent'],['Mayada Mohamed','agent'],['Omar Zein','tl'],['Marwa Sabaai','agent'],['Omar Azzam','tl'],['Ehsan Ahmed','agent'],['Zeina Hesham','agent'],['Nada Mostafa','agent'],['Alaa Mahmoud','agent']];
+function bulkPw(n,suf){return (n.trim().split(/\s+/)[0]||'').toLowerCase().replace(/[^a-z0-9]/g,'')+suf}
 function bulkEmail(n){return n.toLowerCase().replace(/[^a-z0-9]/g,'')+'@adham.com'}
 function bulkModal(){
   const have=new Set(Object.values(S.profiles).map(p=>(p.email||'').toLowerCase()));
@@ -1688,21 +1689,27 @@ function bulkModal(){
    <div class="tbl-wrap"><table><thead><tr><th></th><th>Name</th><th>Email (login)</th><th>Role</th></tr></thead><tbody>
    ${BULK_TEAM.map(([n,r],i)=>{const e=bulkEmail(n),ex=have.has(e);return `<tr><td><input type="checkbox" class="bk-on" data-i="${i}" ${ex?'disabled':'checked'}></td><td><input class="inp bk-name" data-i="${i}" value="${esc(n)}"></td><td><input class="inp bk-email" data-i="${i}" value="${esc(e)}">${ex?' <span class="pill">exists</span>':''}</td><td><select class="inp bk-role" data-i="${i}">${['agent','tl'].map(k=>`<option value="${k}" ${k===r?'selected':''}>${ROLES[k]}</option>`).join('')}</select></td></tr>`}).join('')}
    </tbody></table></div>
-   <div class="field" style="margin-top:12px"><label for="bk-pw">Password for everyone (8+ characters) <i>*</i></label><input class="inp" id="bk-pw" autocomplete="off"><div class="hint">Each person can change it after signing in (Change my password).</div></div>
+   <div class="row" style="margin-top:12px"><div class="field"><label for="bk-suf">Password = first name + these numbers</label><input class="inp" id="bk-suf" inputmode="numeric" autocomplete="off" placeholder="e.g. 1234"><div class="hint" id="bk-prev"></div></div>
+    <div class="field"><label for="bk-pw">…or one password for everyone</label><input class="inp" id="bk-pw" autocomplete="off" placeholder="8+ characters"></div></div>
+   <div class="hint">Each person can change it after signing in (Change my password).</div>
    <div id="bk-out"></div></div>
    <div class="mf"><button class="btn pri" data-act="bulk-go">Create accounts</button><button class="btn" data-act="close">Close</button></div>`,true);
   [...document.querySelectorAll('.bk-name')].forEach(el=>el.addEventListener('input',()=>{const m=$(`.bk-email[data-i="${el.dataset.i}"]`);if(m)m.value=bulkEmail(el.value)}));
+  const prev=()=>{const suf=$('#bk-suf').value.trim(),n=$('.bk-name[data-i="1"]');$('#bk-prev').textContent=suf&&n?'Example: '+bulkPw(n.value,suf):''};$('#bk-suf').addEventListener('input',prev);
 }
 async function bulkCreate(){
-  const pw=$('#bk-pw').value.trim();if(pw.length<8){toast('Password must be 8+ characters');return}
+  const suf=$('#bk-suf').value.trim(),one=$('#bk-pw').value.trim();
+  if(!suf&&one.length<8){toast('Type the numbers for name+numbers, or one password of 8+ characters');return}
   const rows=[...document.querySelectorAll('.bk-on')].filter(c=>c.checked).map(c=>{const i=c.dataset.i;return {i,name:$(`.bk-name[data-i="${i}"]`).value.trim(),email:$(`.bk-email[data-i="${i}"]`).value.trim().toLowerCase(),role:$(`.bk-role[data-i="${i}"]`).value}}).filter(r=>r.name&&r.email);
   if(!rows.length){toast('Nothing selected');return}
+  rows.forEach(r=>r.pw=suf?bulkPw(r.name,suf):one);
+  const short=rows.filter(r=>r.pw.length<8);if(short.length){toast('Too short (8+ needed): '+short.map(r=>r.pw).join(', ')+' — use more numbers');return}
   const btn=$('[data-act="bulk-go"]');btn.disabled=true;const out=$('#bk-out');const ok=[],bad=[];
   for(const r of rows){
     out.innerHTML=`<p class="hint">Creating ${esc(r.name)}… (${ok.length+bad.length+1}/${rows.length})</p>`;
     try{
       const tmp=supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'sd-bulk-'+Date.now()}});
-      const {data,error}=await tmp.auth.signUp({email:r.email,password:pw});if(error)throw error;
+      const {data,error}=await tmp.auth.signUp({email:r.email,password:r.pw});if(error)throw error;
       const u=data.user;if(!u||(u.identities&&u.identities.length===0))throw new Error('email already has an account');
       await tmp.auth.signOut().catch(()=>{});
       const {error:ce}=await S.sb.rpc('admin_confirm_user',{p_user:u.id});if(ce)throw ce;
@@ -1712,7 +1719,7 @@ async function bulkCreate(){
     await new Promise(z=>setTimeout(z,400));
   }
   await loadRef();
-  const msg=`${brand().name}\n${location.origin+location.pathname}\nPassword: ${pw}\n\n`+ok.map(r=>`${r.name}: ${r.email}`).join('\n');S._cred=msg;
+  const msg=`${brand().name}\n${location.origin+location.pathname}\n\n`+ok.map(r=>`${r.name}\nEmail: ${r.email}\nPassword: ${r.pw}`).join('\n\n');S._cred=msg;
   out.innerHTML=`<div class="card" style="background:var(--bg);margin-top:12px"><b>${ok.length} created</b>${bad.length?`, <span style="color:var(--bad)">${bad.length} failed</span><div class="hint">${bad.map(esc).join('<br>')}</div>`:''}<pre style="white-space:pre-wrap;margin:8px 0 0">${esc(msg)}</pre><button class="btn sm" data-act="copy-cred" style="margin-top:8px">Copy login details</button></div>`;
   btn.disabled=false;
 }
