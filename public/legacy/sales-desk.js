@@ -1061,13 +1061,13 @@ function groupsView(){
   const list=S.groups.filter(g=>(!f.course||!g.course||g.course===f.course)&&(f.all||g.active));
   const booked=id=>(S.seats||{})[id]||0;
   const noGroup=D?D.rs.filter(r=>!r.group_id&&!r.round_name).length:0;
-  const byR={};list.forEach(g=>{const k=locKey(g.name);(byR[k]=byR[k]||[]).push(g)});const names=Object.keys(byR).sort((a,b)=>rnum(b)-rnum(a)||a.localeCompare(b));
+  const byR={};list.forEach(g=>{const k=(g.course||'')+'\u0001'+locKey(g.name);(byR[k]=byR[k]||[]).push(g)});const names=Object.keys(byR).sort((a,b)=>(a.split('\u0001')[0]).localeCompare(b.split('\u0001')[0])||rnum(b.split('\u0001')[1])-rnum(a.split('\u0001')[1])||a.localeCompare(b));
   return `<div class="card" style="display:flex;flex-direction:column;gap:12px" id="groups"><div class="row"><div><h2>Rounds & groups</h2><div class="hint">Each round and the places / times inside it. These are exactly the choices sales sees when saving a reservation, and a booking lands in that round's sheet right away.</div></div><div class="sp"></div>${hasRounds()?'<button class="btn sm" data-act="grp-sync">Update from the Rounds sheets</button>':''}<button class="btn pri sm" data-act="grp-new">+ New round</button></div>
   ${noGroup?`<div class="note">${plural(noGroup,'active reservation')} not in a round yet. Open the client and click "Put in a group".</div>`:''}
   <div class="row"><select class="inp" id="gf-course" data-ch="gf.course"><option value="">All courses</option>${S.courses.map(c=>`<option ${f.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select>
    <label class="row" style="gap:6px"><input type="checkbox" data-act="gf-all" ${f.all?'checked':''}> Show closed groups too</label></div>
-  ${names.map(n=>{const gs=byR[n].sort((a,b)=>(a.location||'').localeCompare(b.location||'')||(a.schedule||'').localeCompare(b.schedule||''));const tot=gs.reduce((x,g)=>x+booked(g.id),0);
-   return `<div class="rgroup"><div class="row"><h3>${esc(n)}</h3><span class="hint">${plural(gs.length,'group')}${' · '+plural(tot,'student')+' in the round'}${gs[0].course?' · '+esc(gs[0].course):' · any course'}</span><div class="sp"></div>${hasRounds()?`<button class="btn sm" data-act="grp-round" data-k="${esc(n)}">Open round sheet</button>`:''}<button class="btn sm" data-act="grp-new" data-k="${esc(n)}">+ Add a time</button></div>
+  ${names.map(key=>{const n=key.split('\u0001')[1];const gs=byR[key].sort((a,b)=>(a.location||'').localeCompare(b.location||'')||(a.schedule||'').localeCompare(b.schedule||''));const tot=gs.reduce((x,g)=>x+booked(g.id),0);
+   return `<div class="rgroup"><div class="row"><h3>${esc(n)}</h3><span class="hint">${plural(gs.length,'group')}${' · '+plural(tot,'student')+' in the round'}${gs[0].course?' · '+esc(gs[0].course):' · any course'}</span><div class="sp"></div>${hasRounds()?`<button class="btn sm" data-act="grp-round" data-k="${esc(n)}">Open round sheet</button>`:''}<button class="btn sm" data-act="grp-new" data-k="${esc(n)}" data-c="${esc(gs[0].course||'')}">+ Add a time</button></div>
    <div class="tbl-wrap"><table class="cards"><thead><tr><th>Place</th><th>Days & time</th><th>Attendance</th><th>Starts</th><th>Students / seats</th><th>Status</th><th></th></tr></thead><tbody>
    ${gs.map(g=>{const b=booked(g.id);const full=g.capacity&&b>=g.capacity;return `<tr><td data-l="Place" class="ar" dir="auto"><b>${esc(g.location||'—')}</b></td><td data-l="Days & time" class="ar" dir="auto">${esc(g.schedule||'—')}</td><td data-l="Attendance">${esc(g.mode||'—')}</td><td data-l="Starts" class="num">${g.start_date?fmtDay(g.start_date):'—'}</td>
     <td data-l="Students / seats" class="n"><span class="pill ${full?'red':b?'green':''}">${b}${g.capacity?' / '+g.capacity:''}</span></td><td data-l="Status">${!g.active?'<span class="pill">Closed</span>':full?'<span class="pill red">Full</span>':'<span class="pill green">Open</span>'}</td>
@@ -1094,13 +1094,12 @@ function newRoundModal(){S.modal={type:'rn'};const c=S.gf&&S.gf.course||'';
 async function saveRound(){
   const course=$('#rn-course').value,name=$('#rn-name').value.trim(),start=$('#rn-start').value||null;
   if(!course){toast('Pick the course');$('#rn-course').focus();return}if(!name){toast('Write the round name');$('#rn-name').focus();return}
-  if(S.groups.some(g=>locKey(g.name)===locKey(name)&&g.course!==course)){toast('That round name is already used by another course');return}
   const rows=[...document.querySelectorAll('.rn-row')].map(r=>({course,name,start_date:start,active:true,location:r.querySelector('.rn-loc').value.trim()||null,schedule:r.querySelector('.rn-sch').value.trim()||null,mode:r.querySelector('.rn-mode').value,capacity:r.querySelector('.rn-cap').value===''?null:+r.querySelector('.rn-cap').value})).filter(r=>r.location||r.schedule);
   if(!rows.length){toast('Add at least one day & time');return}
   if(await guard(()=>Q(S.sb.from('groups').insert(rows)),`Round added with ${rows.length} time${rows.length===1?'':'s'} ✓`)){closeModal();await loadRef();loadView()}
 }
-function groupModal(id,roundName){
-  const g=id?S.groups.find(x=>x.id===+id):{active:true,mode:'Offline',course:S.gf&&S.gf.course||'',name:roundName||''};if(!id&&roundName){const o=S.groups.find(x=>locKey(x.name)===roundName);if(o)g.course=o.course}S.modal={type:'grp',id:id?+id:null};
+function groupModal(id,roundName,roundCourse){
+  const g=id?S.groups.find(x=>x.id===+id):{active:true,mode:'Offline',course:roundCourse||S.gf&&S.gf.course||'',name:roundName||''};if(!id&&roundName&&!roundCourse){const o=S.groups.find(x=>locKey(x.name)===roundName);if(o)g.course=o.course}S.modal={type:'grp',id:id?+id:null};
   openModal(`${mhead(id?'Edit group':'New group')}<div class="mb">
    <div class="row"><div class="field"><label for="g-course">Course <i>*</i></label><select class="inp" id="g-course"><option value="">— Pick the course —</option>${S.courses.map(c=>`<option ${g.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div class="field"><label for="g-name">Round <i>*</i></label><input class="inp" id="g-name" value="${esc(g.name||'')}" placeholder="Round 41" autofocus></div></div>
@@ -2309,7 +2308,7 @@ document.addEventListener('click',async e=>{
   else if(act==='ab-open'){S.ab.open=S.ab.open===a.dataset.k?null:a.dataset.k;render()}
   else if(act==='ab-xls')agentBookXls();
   else if(act==='grp-round'){const r=(await Q(S.sb.from('rounds').select('id,name'))).find(x=>locKey(x.name)===a.dataset.k);if(!S.rd)S.rd={round:null,tab:'all',q:'',st:'',region:'',att:'in',ag:''};if(r){S.rd.round=r.id;S.rd.tab='all'}location.hash='rounds';return}
-  else if(act==='grp-new'){if(a.dataset.k)groupModal(null,a.dataset.k);else newRoundModal()}
+  else if(act==='grp-new'){if(a.dataset.k)groupModal(null,a.dataset.k,a.dataset.c);else newRoundModal()}
   else if(act==='rn-add'){const b=$('#rn-rows');b.insertAdjacentHTML('beforeend',rnRow());return}
   else if(act==='rn-del'){a.closest('.rn-row').remove();return}
   else if(act==='rn-save')saveRound();
