@@ -211,7 +211,7 @@ async function logout(){if(S.modal?.type==='forcepw')closeModal();await S.sb.aut
 
 /* ================= admin-only pages & import/export ================= */
 const ADMIN_VIEWS=['import','refunds','calendar','attendance','interns'];
-const ADMIN_ACTS=['leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
+const ADMIN_ACTS=['rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
 const ADMIN_SEL=ADMIN_ACTS.map(a=>`[data-act="${a}"]`).concat(['a[href="#import"]']).join(',');
 function viewAllowed(v){return isAdmin()||!ADMIN_VIEWS.includes(v)||(v==='refunds'&&S.me&&S.me.role==='finance')}
 function stripAdminOnly(el){if(!el||isAdmin())return;el.querySelectorAll(ADMIN_SEL).forEach(x=>x.remove())}
@@ -1415,7 +1415,7 @@ function roundSheetView(D){
   
   const pick=locPickOptions(D,r);const cell=(e,k)=>{const v=e[k];if(k==='location'&&!splitLoc(v).place)return `<select class="inp locpick" data-act="noop" data-ch="rd-loc" data-id="${e.id}" aria-label="Choose the group"><option value="">— Choose group —</option>${pick.map(l=>{const g=S.groups.find(x=>x.id===matchGroup(r.name,l));const st=g?seatOf(g):{};return `<option value="${esc(l)}" ${st.full?'disabled':''}>${esc(l)}${st.full?' · FULL':st.cap?` · ${st.left} left`:''}</option>`}).join('')}<option value="__other">Other (type it)…</option></select>`;if(k==='status')return `<span class="rst" style="background:${RST[v]?.bd||'#999'}"></span>${esc(v)}`;if(k==='deposit')return v==null?'':nf(v);if(k==='paid_more'){const m=entryMoney(e,D.pays);return `${m.more?`<b>${nf(m.more)}</b>`:''}${m.remain==null?'':m.remain>0?` <span class="s" style="color:#b45309">left ${nf(m.remain)}</span>`:` <span class="s" style="color:#15803d">✓ paid</span>`}`}return esc(v??'')};
   return `<div class="head"><div><div class="hint"><a href="#rounds" data-act="rd-back">← All rounds</a></div><h1>${esc(r.name)}</h1><div class="sub">${esc(r.region)}${r.course?' · '+esc(r.course):''} · <b>${plural(nIn,'student')} attending</b>${nOut?` · ${nOut} not attending`:''} · ${esc(r.status)}</div></div><div class="sp"></div>
-   <button class="btn" data-act="rd-edit-round" data-id="${r.id}">Round settings</button><button class="btn" data-act="rd-log">Changes</button><button class="btn" data-act="rd-xlsx">Export Excel</button><button class="btn pri" data-act="rd-add">+ Add student</button></div>
+   <button class="btn" data-act="rd-edit-round" data-id="${r.id}">Round settings</button><button class="btn" data-act="rd-log">Changes</button><button class="btn" data-act="rd-sync">Sync from Google Sheet</button><button class="btn" data-act="rd-xlsx">Export Excel</button><button class="btn pri" data-act="rd-add">+ Add student</button></div>
   <div class="tabs"><button data-act="rd-tab" data-k="all" class="${S.rd.tab==='all'?'on':''}">All groups · ${nIn}</button>${noneIn?`<button data-act="rd-tab" data-k="_none" class="tab-warn ${S.rd.tab==='_none'?'on':''}">⚠ ${NONE_LBL} · ${noneIn}</button>`:''}${tabs.map(t=>`<button data-act="rd-tab" data-k="${esc(t.key)}" class="ar ${S.rd.tab===t.key?'on':''}" dir="auto" title="${t.n-(t['Withdrawn']||0)-(t['Deferred out']||0)-(t['Later start']||0)} attending of ${t.n}">${esc(t.label)} · ${t.n-(t['Withdrawn']||0)-(t['Deferred out']||0)-(t['Later start']||0)}</button>`).join('')}</div>
   ${S.rd.tab==='all'?`<div class="sumtabs"><button class="${S.rd.sum!=='ag'?'on':''}" data-act="rd-sum" data-k="gr">By group</button><button class="${S.rd.sum==='ag'?'on':''}" data-act="rd-sum" data-k="ag">By agent</button></div>${S.rd.sum==='ag'?agSum:summary}`:''}${S.rd.tab==='_none'?`<div class="note">These students are in ${esc(r.name)} but haven't chosen a place / time yet. Pick their group from the list in the Group column, or open the row. When sales puts the reservation in a group, the row moves to its group here by itself.</div>`:''}
   <div class="row"><input class="inp" data-in="rdq" id="rd-q" placeholder="Search name, mobile, email, notes…" value="${esc(S.rd.q)}" style="max-width:320px">
@@ -1523,24 +1523,84 @@ async function exportRoundXlsx(){
   if(n){const pats=['من راوند '+AR_DIG(n),'من راوند '+n,'من لراوند '+AR_DIG(n),'من round '+n,'من Round '+n,'تاجيل من راوند '+AR_DIG(n)];
     try{const or=pats.map(p=>`notes.ilike.%${p}%`).join(',');const got=await all(()=>S.sb.from('round_entries').select('*').neq('round_id',r.id).or(or));
       const later=new Map(D.rounds.map(x=>[x.id,x]));moved=got.filter(e=>{const rr=later.get(e.round_id);return !rr||!rnum(rr.name)||rnum(rr.name)>n}).map(e=>({...e,status:'Deferred out',notes:[e.notes,'→ '+((later.get(e.round_id)||{}).name||'later round')].filter(Boolean).join(' / ')}))}catch(e){moved=[]}}
-  const line=e=>[e.booked_on||'',e.ref||'',e.name||'',e.phone||'',e.deposit??'',e.received_on||'',e.agent||'',e.location||'',e.plan||'',e.notes||'',e.email||''];
-  const W=[8,7,26,14,8,16,16,24,14,48,28];
-  const build=list=>{const aoa=list.map(x=>x?line(x):[]);const ws=XL.utils.aoa_to_sheet(aoa.length?aoa:[[]]);ws['!cols']=W.map(w=>({wch:w}));
-    if(X)list.forEach((e,ri)=>{if(!e)return;const c=XCOL[e.status];for(let ci=0;ci<11;ci++){const a=XL.utils.encode_cell({r:ri,c:ci});if(!ws[a])ws[a]={t:'s',v:''};
-      ws[a].s={alignment:{horizontal:'right',readingOrder:2},border:{bottom:{style:'thin',color:{rgb:'D9D9D9'}}},...(c?{fill:{patternType:'solid',fgColor:{rgb:c}}}:{}),...(e.status==='Later start'?{font:{color:{rgb:'FFFFFF'}}}:{})}}});
-    return ws};
+  /* same look as the Google round sheet: Arial 12, centred, wrapped; the status colour fills the whole row; on active rows the day's date cell is light green and the e-mail light blue */
+  const have=new Set(D.ents.map(e=>digits(e.phone)).filter(Boolean));moved=moved.filter(e=>!have.has(digits(e.phone)));
+  const num=v=>{const t=String(v??'').trim();return /^\d+$/.test(t)&&t.length<16?+t:t};
+  const ph=p=>{const d=String(p||'').replace(/[^\d]/g,'');return /^01\d{9}$/.test(d)?+d.slice(1):(p||'')};
+  const W=[53,67,187,122,74,142,119,163,164,236,344,100].map(px=>({wpx:px}));
+  const base={font:{name:'Arial',sz:12},alignment:{horizontal:'center',vertical:'bottom',wrapText:true}};
+  const fill=rgb=>({fill:{patternType:'solid',fgColor:{rgb}}});
+  const build=(list,main)=>{let prev=null;const rows=list.map(e=>{if(!e||e==='bar')return {e};const show=main?(e.booked_on&&e.booked_on!==prev?e.booked_on:''):(e.status==='Deferred in'?e.booked_on||'':'');if(main)prev=e.booked_on||prev;
+      return {e,v:[show,e.ref||'',e.name||'',ph(e.phone),e.deposit??'',e.received_on||'',e.agent||'',e.location||'',e.plan||'',e.notes||'',e.email||'',''].map((x,i)=>i===1||i===4?num(x):x)}});
+    const ws=XL.utils.aoa_to_sheet(rows.map(x=>x.v||[]).concat(rows.length?[]:[[]]));ws['!cols']=W;
+    if(X)rows.forEach((x,ri)=>{for(let ci=0;ci<12;ci++){const a=XL.utils.encode_cell({r:ri,c:ci});if(!ws[a])ws[a]={t:'s',v:''};let st={...base};
+      if(x.e==='bar')st={...st,...fill('000000')};else if(x.e){const c=XCOL[x.e.status];if(c)st={...st,...fill(c)};else if(main&&ci===0&&x.v[0])st={...st,...fill('B6D7A8')};else if(main&&ci===10&&x.v[10])st={...st,...fill('A4C2F4')}}
+      ws[a].s=st}});
+    const end=Math.max(rows.length-1,0);ws['!ref']=XL.utils.encode_range({s:{r:0,c:0},e:{r:end,c:11}});return ws};
   const wb=XL.utils.book_new();const used=new Set();const nm=s=>{let k0=String(s).replace(/[\\\/\?\*\[\]:]/g,' ').slice(0,31).trim()||'Sheet';let k=k0,i=2;while(used.has(k)){k=k0.slice(0,28)+' '+i++}used.add(k);return k};
-  XL.utils.book_append_sheet(wb,build([...moved,...D.ents]),nm(r.name));
+  XL.utils.book_append_sheet(wb,build([...moved,...D.ents],true),nm(r.name));
   const G=D.G||(D.G=roundGroups(D.ents,r.name));
-  const block=es=>{const a=es.filter(inRound),b=es.filter(e=>!inRound(e));return b.length?[...a,null,null,null,...b]:a};
-  G.tabs.forEach(t=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>G.tabOf(e)===t.key))),nm(t.label)));
-  if(G.none.length)XL.utils.book_append_sheet(wb,build(block(G.none)),nm(NONE_LBL));
-  const st=[...G.tabs,...(G.none.length?[{key:'_none',label:NONE_LBL}]:[])].map(t=>{const es=t.key==='_none'?G.none:D.ents.filter(e=>G.tabOf(e)===t.key);const o={'Group':t.label,'In the round':es.filter(inRound).length};Object.keys(RST).forEach(s=>o[s]=es.filter(e=>e.status===s).length);o['Total']=es.length;return o});
-  if(moved.length)st.push({'Group':'Deferred on to a later round (orange in the main tab)','In the round':0,'Total':moved.length});
-  const sws=XL.utils.json_to_sheet(st);sws['!cols']=Object.keys(st[0]||{}).map(k=>({wch:Math.max(12,k.length+2)}));sws['!cols'][0]={wch:40};XL.utils.book_append_sheet(wb,sws,nm('Summary'));
-  wb.Workbook={Views:[{RTL:true}]};
+  const block=es=>{const a=es.filter(e=>inRound(e)),b=es.filter(e=>!inRound(e));return b.length?[...a,null,null,'bar',...b]:a};
+  G.tabs.forEach(t=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>G.tabOf(e)===t.key)),false),nm(t.label)));
+  if(G.none.length)XL.utils.book_append_sheet(wb,build(block(G.none),false),nm(NONE_LBL));
+
   XL.writeFile(wb,r.name.replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')+'-'+today()+'.xlsx');toast(X?'Excel file downloaded ✓':'Excel file downloaded (colours could not load this time)');
 }
+/* --- sync a round from its Google Sheet tab: values + row colours → status; updates, adds, never deletes --- */
+const SYNC_COL={'00FFFF':'Deferred in','FF9900':'Deferred out','FF0000':'Withdrawn','38761D':'Later start'};
+const SYNC_F=['booked_on','ref','name','phone','deposit','received_on','agent','location','plan','notes','email','status','sort'];
+async function fetchSheetBook(url){const id=(String(url).match(/\/d\/([\w-]+)/)||[])[1];if(!id)throw new Error('That does not look like a Google Sheets link');
+  S._books=S._books||{};if(S._books[id])return S._books[id];
+  const r=await fetch(`https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`);if(!r.ok)throw new Error('Could not open the sheet. Make sure "Anyone with the link" can view it.');
+  const wb=XLSX.read(await r.arrayBuffer(),{type:'array',cellStyles:true});S._books[id]=wb;return wb}
+function readSyncTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])return [];const R=XLSX.utils.decode_range(ws['!ref']);const out=[];let day=null,n=0;
+  for(let r=R.s.r;r<=R.e.r;r++){const raw=[];for(let c=0;c<12;c++){const x=ws[XLSX.utils.encode_cell({r,c})];raw.push(x?(x.w??String(x.v??'')):'')}
+    if(!raw.some(v=>clean(v))){day=null;continue}const e=rowToEntry(raw,'std');if(!e)continue;
+    if(e.booked_on)day=e.booked_on;else if(day)e.booked_on=day;
+    const cs=[0,2,3].map(c=>ws[XLSX.utils.encode_cell({r,c})]).find(x=>x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb);const rgb=cs?String(cs.s.fgColor.rgb).slice(-6).toUpperCase():'';
+    e.status=SYNC_COL[rgb]||'Active';e.sort=++n;e.location=e.location?locKey(e.location):null;out.push(e)}
+  return out}
+async function planSync(roundName,rows){const r=await Q(S.sb.from('rounds').select('*').eq('name',roundName).maybeSingle());
+  const have=r?await all(()=>S.sb.from('round_entries').select('*').eq('round_id',r.id)):[];
+  const pool={};have.forEach(h=>{const k=digits(h.phone)||('n:'+clean(h.name));(pool[k]=pool[k]||[]).push(h)});Object.values(pool).forEach(a=>a.sort((x,y)=>(x.sort??1e9)-(y.sort??1e9)));
+  const add=[],upd=[],same=[];const used=new Set();
+  rows.forEach(e=>{const k=digits(e.phone)||('n:'+clean(e.name));const h=(pool[k]||[]).find(x=>!used.has(x.id));
+    if(!h){add.push(e);return}used.add(h.id);const patch={};SYNC_F.forEach(f=>{const a=e[f]??null,b=h[f]??null;if(String(a??'')!==String(b??''))patch[f]=a});
+    if(patch.location!==undefined)patch.group_id=matchGroup(roundName,e.location);
+    Object.keys(patch).length?upd.push({h,patch}):same.push(h)});
+  const extra=have.filter(h=>!used.has(h.id));return {round:r,add,upd,same,extra}}
+async function applySync(roundName,region,plan){const r=plan.round||await ensureRound(roundName,region);
+  const ins=plan.add.map(e=>({...e,group_id:matchGroup(r.name,e.location),round_id:r.id,source:'sync',updated_by:S.me.id}));
+  for(let i=0;i<ins.length;i+=200)await Q(S.sb.from('round_entries').insert(ins.slice(i,i+200)));
+  for(const u of plan.upd)await Q(S.sb.from('round_entries').update({...u.patch,source:'sync',updated_by:S.me.id}).eq('id',u.h.id));
+  /* rows that exist only in the system go after the sheet's rows, keeping their order */
+  let n=plan.add.length+plan.upd.length+plan.same.length;for(const h of plan.extra.sort((a,b)=>(a.sort??1e9)-(b.sort??1e9))){n++;if(h.sort!==n)await Q(S.sb.from('round_entries').update({sort:n}).eq('id',h.id))}
+  const m=Object.assign({},setting('round_sync',{}));m[r.id]=plan.src;await Q(S.sb.from('settings').upsert([{key:'round_sync',value:m}]));S.settings.round_sync=m;
+  return r}
+function syncModal(){const D=S.d.rounds;const cur=S.rd.round?D.rounds.find(x=>x.id===S.rd.round):null;const src=cur?(setting('round_sync',{})[cur.id]||{}):{};
+  S.modal={type:'rsync'};
+  openModal(`${mhead('Sync from the Google Sheet')}<div class="mb">
+   <div class="note">Reads the sheet only — nothing in Google Sheets changes. Row colours become the status (blue = deferred in, orange = deferred out, red = withdrawn, dark green = later start). Changed rows are updated, new rows are added, and nothing is deleted.</div>
+   <div class="row"><div class="field" style="flex:2"><label for="sy-url">Link to the sheet <i>*</i></label><input class="inp" id="sy-url" value="${esc(src.url||'')}" placeholder="https://docs.google.com/spreadsheets/d/…"></div><button class="btn" data-act="sy-load" style="align-self:flex-end">Load tabs</button></div>
+   <div class="row"><div class="field"><label for="sy-tab">Tab</label><select class="inp" id="sy-tab">${src.tab?`<option>${esc(src.tab)}</option>`:'<option value="">— Load the tabs first —</option>'}</select></div>
+    <div class="field"><label for="sy-round">Into round</label><input class="inp" id="sy-round" list="sy-rounds" value="${esc(cur?cur.name:'')}"><datalist id="sy-rounds">${D.rounds.map(r=>`<option value="${esc(r.name)}">`).join('')}</datalist></div></div>
+   <div id="sy-out"></div></div>
+   <div class="mf"><button class="btn" data-act="sy-prev">Preview</button><button class="btn pri" data-act="sy-go" disabled>Apply</button><button class="btn" data-act="close">Close</button></div>`,true)}
+async function syncAct(act){const url=$('#sy-url').value.trim(),out=$('#sy-out');
+  try{if(act==='sy-load'){out.innerHTML='<div class="empty"><span class="spin"></span> Reading the sheet…</div>';const wb=await fetchSheetBook(url);const cur=$('#sy-tab').value;
+      $('#sy-tab').innerHTML=wb.SheetNames.map(n=>`<option ${n===cur||n===$('#sy-round').value?'selected':''}>${esc(n)}</option>`).join('');out.innerHTML='';return}
+    const tab=$('#sy-tab').value,rn=$('#sy-round').value.trim();if(!url||!tab||!rn){toast('Add the link, the tab and the round');return}
+    if(act==='sy-prev'){out.innerHTML='<div class="empty"><span class="spin"></span> Comparing…</div>';const rows=readSyncTab(await fetchSheetBook(url),tab);const plan=await planSync(rn,rows);plan.src={url,tab};S._sync={rn,plan};
+      const st={};rows.forEach(e=>st[e.status]=(st[e.status]||0)+1);
+      out.innerHTML=`<div class="card" style="background:var(--bg)"><b>${rows.length}</b> rows in the tab (${Object.entries(st).map(([k,v])=>esc(k)+' '+v).join(' · ')})<br>
+       <b>${plan.add.length}</b> new · <b>${plan.upd.length}</b> to update · ${plan.same.length} unchanged · ${plan.extra.length} only in the system (kept)
+       ${plan.add.length?`<div class="hint" style="margin-top:6px">New: ${plan.add.slice(0,40).map(e=>esc(e.name||e.phone)).join('، ')}${plan.add.length>40?' …':''}</div>`:''}
+       ${plan.upd.length?`<div class="hint" style="margin-top:6px">Updated: ${plan.upd.slice(0,40).map(u=>esc(u.h.name||u.h.phone)+' ('+Object.keys(u.patch).filter(k=>k!=='group_id'&&k!=='sort').join(', ')+')').filter(x=>!/\(\)$/.test(x)).join('، ')}</div>`:''}
+       ${plan.extra.length?`<div class="hint" style="margin-top:6px">Only in the system: ${plan.extra.slice(0,40).map(e=>esc(e.name||e.phone)).join('، ')}</div>`:''}</div>`;
+      $('[data-act="sy-go"]').disabled=false;return}
+    if(act==='sy-go'){const P=S._sync;if(!P||P.rn!==rn){toast('Preview first');return}$('[data-act="sy-go"]').disabled=true;out.insertAdjacentHTML('beforeend','<div class="empty"><span class="spin"></span> Saving…</div>');
+      const r=await applySync(rn,'Cairo',P.plan);S._sync=null;delete S._books;out.innerHTML=`<div class="note good">Done: ${P.plan.add.length} added, ${P.plan.upd.length} updated in ${esc(r.name)}.</div>`;loadView()}}
+  catch(e){console.error(e);out.innerHTML=`<div class="note bad">${esc(errMsg(e))}</div>`}}
 /* --- import from Google Sheets (reads only; nothing is changed in the sheet) --- */
 function parseCSV(t){const rows=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];
   if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
@@ -1567,9 +1627,9 @@ async function fetchSheetTab(url){const id=(String(url).match(/\/d\/([\w-]+)/)||
 async function ensureRound(name,region){name=name.trim();let r=(await Q(S.sb.from('rounds').select('*').eq('name',name).maybeSingle()));
   if(!r)r=await Q(S.sb.from('rounds').insert({name,region:region||'Cairo'}).select('*').single());return r}
 /* a student deferred to another round lives only there: drop the "Deferred out" copy, keeping its notes on the remaining row */
-async function dedupeDeferred(){const ents=await all(()=>S.sb.from('round_entries').select('id,round_id,phone,status,notes'));const by={};let n=0;
+async function dedupeDeferred(){const ents=await all(()=>S.sb.from('round_entries').select('id,round_id,phone,status,notes,source'));const by={};let n=0;
   ents.forEach(e=>{const k=digits(e.phone);if(k.length>=8)(by[k]=by[k]||[]).push(e)});
-  for(const a of Object.values(by)){const outs=a.filter(x=>x.status==='Deferred out'),keep=a.find(x=>x.status!=='Deferred out');if(!outs.length||!keep)continue;
+  for(const a of Object.values(by)){const outs=a.filter(x=>x.status==='Deferred out'&&x.source!=='sync'),keep=a.find(x=>x.status!=='Deferred out');if(!outs.length||!keep)continue;
     let notes=keep.notes||'';outs.forEach(o=>{if(o.notes&&!notes.includes(o.notes.split(' / ')[0]))notes=[o.notes,notes].filter(Boolean).join(' / ')});
     if(notes!==(keep.notes||''))await Q(S.sb.from('round_entries').update({notes}).eq('id',keep.id));await Q(S.sb.from('round_entries').delete().in('id',outs.map(o=>o.id)));n+=outs.length}
   return n}
@@ -1683,6 +1743,8 @@ async function roundsClick(act,a,id){
     if(await guard(()=>Q(S.sb.from('round_entries').update({round_id:to,status:'Deferred in',group_id:null,location:null,notes:[e.notes,'تأجيل من '+from.name].filter(Boolean).join(' / '),updated_at:nowISO(),updated_by:S.me.id}).eq('id',e.id)),'Moved to '+tgt.name+' ✓')){closeModal();loadView()}}
   else if(act==='rd-pay-save'){a.disabled=true;await saveRoundPay(+id);a.disabled=false}
   else if(act==='rd-xlsx')exportRoundXlsx();
+  else if(act==='rd-sync')syncModal();
+  else if(['sy-load','sy-prev','sy-go'].includes(act))syncAct(act);
   else if(act==='rd-log')roundLogModal();
   else if(act==='rd-import')importModal();
   else if(act==='rd-import-go'){const url=$('#im-url').value.trim(),rn=$('#im-round').value.trim();if(!url||!rn){toast('Add the link and the round');return}
