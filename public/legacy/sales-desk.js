@@ -515,7 +515,7 @@ function leadsView(){
    ${mgr?`<td data-act="noop"><input type="checkbox" data-act="sel" data-id="${l.id}" ${S.sel.has(l.id)?'checked':''} aria-label="Select"></td>`:''}
    <td data-l="Client"><div><span><bdi><b class="ar">${esc(l.name||'Unknown')}</b></bdi>${fuMark(l)}</span><span class="s num">${esc(l.phone)}</span>${l.city?`<span class="s">${esc(l.city)}</span>`:''}</div></td>
    <td data-l="Course"><div>${esc(l.course||'—')}<span class="s">${esc(l.platform||'')}</span></div></td>
-   ${mgr?`<td data-l="Agent" class="ar">${esc(pname(l.agent_id))}</td>`:''}
+   ${mgr?`<td data-l="Agent" class="ar">${esc(l.agent_id||!l.legacy_agent?pname(l.agent_id):l.legacy_agent+' (CRM)')}</td>`:''}
    <td data-l="Status"><div>${pill(l.status)}${l.status==='Not Interested'&&l.lost_reason?`<span class="s">${esc(l.lost_reason)}</span>`:''}${l.group_id?`<span class="s">In group: ${esc(groupName(l.group_id))}</span>`:''}</div></td>
    <td data-l="Last call">${l.last_call_at?fmtWhen(l.last_call_at):'<span class="s">Not called yet</span>'}</td>
    <td data-l="Calls" class="n">${l.calls_count||0}</td>
@@ -805,7 +805,7 @@ async function savePay(){
   if(ok){closeModal();loadView();if(m.leadId)clientModal(m.leadId)}
 }
 function eventLine(e){
-  const d=e.data||{};const who=`<span class="ar">${esc(pname(e.by))}</span>`;
+  const d=e.data||{};const who=`<span class="ar">${esc(e.by||!d.agent?pname(e.by):d.agent+' (CRM)')}</span>`;
   let body='';
   if(e.type==='created')body=`Came in as a lead from <b>${esc(d.platform||'—')}</b> for <b>${esc(d.course||'—')}</b>${d.agent_id?` · assigned to <span class="ar">${esc(pname(d.agent_id))}</span>`:' · unassigned'}`;
   else if(e.type==='reassigned')body=`Moved from <span class="ar">${esc(pname(d.from))}</span> to <span class="ar">${esc(pname(d.to))}</span>`;
@@ -827,7 +827,7 @@ async function clientModal(id){
   const stages=[['Lead in',true],['Called',ev.some(e=>e.type==='call')],['Reached',reached],['Interested',interested],['Reserved',F.res.length>0||l.status==='Reserved'],['In a group',!!l.group_id]];
   S.modal={type:'client',id};
   openModal(`${mhead('<span class="ar">'+esc(l.name||'Unknown')+'</span>')}<div class="mb">
-   <div class="who"><div><span class="nm ar">${esc(l.name||'Unknown')}</span><span class="num">${esc(l.phone)}</span><div class="hint">${esc(l.course||'—')} · ${esc(l.platform||'—')}${l.city?' · '+esc(l.city):''} · agent: <span class="ar">${esc(pname(l.agent_id))}</span></div></div><div class="sp"></div>
+   <div class="who"><div><span class="nm ar">${esc(l.name||'Unknown')}</span><span class="num">${esc(l.phone)}</span><div class="hint">${esc(l.course||'—')} · ${esc(l.platform||'—')}${l.city?' · '+esc(l.city):''} · agent: <span class="ar">${esc(l.agent_id||!l.legacy_agent?pname(l.agent_id):l.legacy_agent+' (CRM)')}</span></div></div><div class="sp"></div>
     ${pill(l.status)}<a class="btn" href="tel:${esc(l.phone)}">📞 Call</a><a class="btn" href="${waLink(l.phone)}" target="_blank" rel="noopener">WhatsApp</a></div>
    <div class="stages">${stages.map(([t,on])=>`<span class="${on?'on':''}">${t}</span>`).join('')}</div>
    ${F.res.length?`<div><h3 style="margin-bottom:8px">Reservations & payments</h3><div style="display:flex;flex-direction:column;gap:10px">${F.res.map(r=>resCard(r,l.id)).join('')}</div></div>`:''}
