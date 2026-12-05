@@ -106,6 +106,8 @@ function periodRange(p){p=p||S.period;const t=today();
   return [addDays(t,-(+p-1)),t];}
 const periodName=()=>PERIODS.find(p=>p[0]===S.period)[1];
 function genPassword(){const c='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';let s='';const a=new Uint32Array(10);crypto.getRandomValues(a);a.forEach(x=>s+=c[x%c.length]);return s}
+/* agent filter list: a team leader also gets themselves at the top, to see only their own calls */
+function filterAgents(){const l=myAgents();if(S.me&&S.me.role==='tl')return [{id:S.me.id,name:'Me — '+S.me.name},...l.filter(a=>a.id!==S.me.id)];return l}
 function myAgents(){const all=Object.values(S.profiles).filter(p=>p.active&&takesCalls(p));
   if(isAdmin())return all.sort((a,b)=>a.name.localeCompare(b.name));
   if(S.me.role==='tl')return all.filter(p=>p.tl_id===S.me.id).sort((a,b)=>a.name.localeCompare(b.name));
@@ -522,7 +524,7 @@ function leadsView(){
    <select class="inp" data-ch="f.status" id="f-st"><option value="">All statuses</option>${STATUSES.map(s=>`<option ${f.status===s.k?'selected':''}>${s.k}</option>`).join('')}</select>
    <select class="inp" data-ch="f.course" id="f-co"><option value="">All courses</option>${courseNames().map(x=>`<option ${f.course===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
    <select class="inp" data-ch="f.platform" id="f-pl"><option value="">All channels</option>${platforms().map(x=>`<option ${f.platform===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
-   ${mgr?`<select class="inp ar" data-ch="f.agent" id="f-ag"><option value="">All agents</option>${isAdmin()?`<option value="none" ${f.agent==='none'?'selected':''}>Unassigned</option>`:''}${myAgents().map(a=>`<option value="${a.id}" ${f.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}</div>
+   ${mgr?`<select class="inp ar" data-ch="f.agent" id="f-ag"><option value="">All agents</option>${isAdmin()?`<option value="none" ${f.agent==='none'?'selected':''}>Unassigned</option>`:''}${filterAgents().map(a=>`<option value="${a.id}" ${f.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}</div>
   ${mgr&&S.sel.size?`<div class="note info row">${plural(S.sel.size,'lead')} selected · Move to <select class="inp ar" id="bulk-to"><option value="">— Pick an agent —</option>${myAgents().map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select><button class="btn sm pri" data-act="bulk-move">Move</button><button class="btn sm" data-act="sel-clear">Clear</button></div>`:''}
   <div class="tbl-wrap"><table class="cards"><thead><tr>${mgr?'<th><input type="checkbox" data-act="sel-all" aria-label="Select all on this page"></th>':''}<th>Client</th><th>Course · Channel</th>${mgr?'<th>Agent</th>':''}<th>Status</th><th>Last call</th><th>Calls</th><th>Follow-up</th><th>Came in</th><th></th></tr></thead><tbody>
   ${D?(D.due||[]).concat(D.rows).map(l=>`<tr class="click" data-act="client" data-id="${l.id}">
@@ -1033,7 +1035,7 @@ function resView(){
   return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Excel (reservations + refunds)</button>':''}${R0&&R0.length?'<button class="btn" data-act="res-csv">Export CSV</button>':''}</div>
   <div class="kpis">${kpi('Reservations',active.filter(r=>r.status==='Active').length)}${kpi('Collected (net)',egp(rev))}${kpi('Avg per client',egp(active.length?rev/active.length:0))}${kpi('Refunded',egp(refunded))}${kpi('Refunds due (overpaid)',due.length,due.length?egp(dueSum):'',due.length>0)}${kpi('Not in a group yet',noGroup,'',noGroup>0)}</div>
   <div class="row"><select class="inp" data-ch="resf.status" id="rs-st"><option value="">All statuses</option>${Object.keys(RSTATUS).map(s=>`<option ${S.resf.status===s?'selected':''}>${s}</option>`).join('')}</select>
-   ${mgr?`<select class="inp ar" data-ch="resf.agent" id="rs-ag"><option value="">All agents</option>${myAgents().map(a=>`<option value="${a.id}" ${S.resf.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}
+   ${mgr?`<select class="inp ar" data-ch="resf.agent" id="rs-ag"><option value="">All agents</option>${filterAgents().map(a=>`<option value="${a.id}" ${S.resf.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}
    <label class="row" style="gap:6px"><input type="checkbox" data-act="res-due" ${S.resf.due?'checked':''}> Only refunds due</label></div>
   <div class="tbl-wrap"><table class="cards"><thead><tr><th>Contract</th><th>Client</th>${mgr?'<th>Agent</th>':''}<th>Course</th><th>Group / location</th><th>Attendance</th><th>Price</th><th>Paid (net)</th><th>Refunded</th><th>Balance</th><th>Date</th><th>Status</th><th></th></tr></thead><tbody>
   ${R?R.map(r=>`<tr class="click" data-act="${r.lead_id?'client':'noop'}" data-id="${r.lead_id||''}"><td data-l="Contract" class="num">${esc(r.code)}</td><td data-l="Client"><div><b class="ar">${esc(r.client_name||'—')}</b><span class="s num">${esc(r.phone||'')}</span></div></td>${mgr?`<td data-l="Agent" class="ar">${esc(pname(r.agent_id))}</td>`:''}
