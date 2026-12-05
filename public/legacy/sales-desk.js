@@ -872,7 +872,8 @@ async function callModal(id){
      <div class="hint" id="c-fu-h">Pick a time and it pops up as a reminder when it comes. Same day is fine.</div></div></div>
    <div id="res-box" class="card" style="background:var(--bg);display:none"><h3 style="margin-bottom:10px">Reservation details</h3>
     <div class="row"><div class="field"><label for="r-course">Course</label><select class="inp" id="r-course" data-act-ch="r-course">${courseNames().map(c=>`<option ${c===l.course?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
-     <div class="field"><label for="r-group">Round / group <i>*</i></label><select class="inp" id="r-group" data-act-ch="r-group">${groupOptions(courseNames().includes(l.course)?l.course:courseNames()[0],true)}</select>${isAdmin()?'<a href="#config" class="hint" data-act="close">+ Add a new group in Settings</a>':''}</div></div>
+     <div class="field"><label for="r-round">Round <i>*</i></label><select class="inp" id="r-round" data-act-ch="r-round">${roundOptions(courseNames().includes(l.course)?l.course:courseNames()[0])}</select>${isAdmin()?'<a href="#config" class="hint" data-act="close">+ Add a round in Settings</a>':''}</div></div>
+    <div class="row" style="margin-top:8px"><div class="field"><label for="r-group">Days & time <i>*</i></label><select class="inp" id="r-group" data-act-ch="r-group">${timeOptions('','')}</select></div></div>
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-att">Attendance</label><select class="inp" id="r-att"><option>Offline</option><option>Online</option></select></div>
      <div class="field"><label for="r-amt">Amount paid (EGP) <i>*</i></label><input class="inp num" type="number" min="0" id="r-amt" placeholder="${course&&course.price?course.price:''}"></div></div>
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-pay">Payment</label><select class="inp" id="r-pay"><option>Deposit</option><option>Full</option></select></div>
@@ -889,6 +890,13 @@ async function callModal(id){
    <details><summary style="cursor:pointer;font-weight:600">History (${F.events.length})</summary><div class="timeline" style="margin-top:8px;max-height:260px;overflow:auto">${F.events.slice().reverse().map(eventLine).join('')}</div></details>
   </div><div class="mf"><button class="btn pri" data-act="save-call" data-id="${l.id}">Save</button><button class="btn" data-act="close">Cancel</button></div>`);
 }
+/* reservation picker: first the course's rounds, then only the chosen round's places / times */
+function courseGroups(course){return S.groups.filter(g=>g.active&&!!course&&g.course===course)}
+function roundOptions(course){const gs=courseGroups(course);const names=[...new Set(gs.map(g=>locKey(g.name)))].sort((a,b)=>rnum(b)-rnum(a)||a.localeCompare(b));
+  return `<option value="">${names.length?'— Pick the round —':'— No rounds for this course yet —'}</option>${names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}`}
+function timeOptions(course,round){if(!round)return '<option value="">— Pick the round first —</option>';
+  const gs=courseGroups(course).filter(g=>locKey(g.name)===round);const gl=g=>[g.location,g.schedule].filter(Boolean).join(' · ')||g.name;
+  return `<option value="">— Pick the day & time —</option><option value="r:${esc(round)}">Not decided yet</option>${gs.sort((a,b)=>gl(a).localeCompare(gl(b))).map(g=>{const st=seatOf(g);return `<option value="${g.id}" data-mode="${esc(g.mode||'')}" ${st.full?'disabled':''}>${esc(gl(g))}${g.start_date?' · starts '+fmtDay(g.start_date):''}${st.full?' · FULL':st.cap?` · ${st.left} seat${st.left===1?'':'s'} left`:''}</option>`}).join('')}`}
 function groupOptions(course,withRounds){const gs=S.groups.filter(g=>g.active&&!!course&&g.course===course);
   const byR={};gs.forEach(g=>{const k=locKey(g.name);(byR[k]=byR[k]||[]).push(g)});const names=Object.keys(byR).sort((a,b)=>rnum(b)-rnum(a)||a.localeCompare(b));
   const gl=g=>[g.location,g.schedule].filter(Boolean).join(' · ')||g.name;
@@ -900,7 +908,8 @@ async function saveCall(id){
   if(st&&!cm){toast('Add a comment about the call');return}
   let resv=null;
   if(st==='Reserved'){const amt=$('#r-amt').value;if(amt===''){toast('Enter the amount paid');return}
-    if(!$('#r-group').value&&$('#r-group').options.length>1){toast('Pick the round (the place can be chosen later)');$('#r-group').focus();return}
+    if(!$('#r-round').value&&$('#r-round').options.length>1){toast('Pick the round');$('#r-round').focus();return}
+    if($('#r-round').value&&!$('#r-group').value){toast('Pick the day & time (or "Not decided yet")');$('#r-group').focus();return}
     if(!$('#r-plan').value){toast('Pick cash or installments');$('#r-plan').focus();return}
     const pc=+$('#r-pc').value,pi=+$('#r-pi').value;if(!(pc>0)){toast('Write the cash price');$('#r-pc').focus();return}if(!(pi>0)){toast('Write the installments price');$('#r-pi').focus();return}
     const rp=$('#r-plan').value==='قسط'?pi:pc;
@@ -1053,12 +1062,12 @@ function groupsView(){
   const booked=id=>(S.seats||{})[id]||0;
   const noGroup=D?D.rs.filter(r=>!r.group_id&&!r.round_name).length:0;
   const byR={};list.forEach(g=>{const k=locKey(g.name);(byR[k]=byR[k]||[]).push(g)});const names=Object.keys(byR).sort((a,b)=>rnum(b)-rnum(a)||a.localeCompare(b));
-  return `<div class="card" style="display:flex;flex-direction:column;gap:12px" id="groups"><div class="row"><div><h2>Rounds & groups</h2><div class="hint">Each round and the places / times inside it. These are exactly the choices sales sees when saving a reservation, and a booking lands in that round's sheet right away.</div></div><div class="sp"></div>${hasRounds()?'<button class="btn sm" data-act="grp-sync">Update from the Rounds sheets</button>':''}<button class="btn pri sm" data-act="grp-new">+ New round / group</button></div>
+  return `<div class="card" style="display:flex;flex-direction:column;gap:12px" id="groups"><div class="row"><div><h2>Rounds & groups</h2><div class="hint">Each round and the places / times inside it. These are exactly the choices sales sees when saving a reservation, and a booking lands in that round's sheet right away.</div></div><div class="sp"></div>${hasRounds()?'<button class="btn sm" data-act="grp-sync">Update from the Rounds sheets</button>':''}<button class="btn pri sm" data-act="grp-new">+ New round</button></div>
   ${noGroup?`<div class="note">${plural(noGroup,'active reservation')} not in a round yet. Open the client and click "Put in a group".</div>`:''}
   <div class="row"><select class="inp" id="gf-course" data-ch="gf.course"><option value="">All courses</option>${S.courses.map(c=>`<option ${f.course===c.name?'selected':''}>${esc(c.name)}</option>`).join('')}</select>
    <label class="row" style="gap:6px"><input type="checkbox" data-act="gf-all" ${f.all?'checked':''}> Show closed groups too</label></div>
   ${names.map(n=>{const gs=byR[n].sort((a,b)=>(a.location||'').localeCompare(b.location||'')||(a.schedule||'').localeCompare(b.schedule||''));const tot=gs.reduce((x,g)=>x+booked(g.id),0);
-   return `<div class="rgroup"><div class="row"><h3>${esc(n)}</h3><span class="hint">${plural(gs.length,'group')}${' · '+plural(tot,'student')+' in the round'}${gs[0].course?' · '+esc(gs[0].course):' · any course'}</span><div class="sp"></div>${hasRounds()?`<button class="btn sm" data-act="grp-round" data-k="${esc(n)}">Open round sheet</button>`:''}<button class="btn sm" data-act="grp-new" data-k="${esc(n)}">+ Add group</button></div>
+   return `<div class="rgroup"><div class="row"><h3>${esc(n)}</h3><span class="hint">${plural(gs.length,'group')}${' · '+plural(tot,'student')+' in the round'}${gs[0].course?' · '+esc(gs[0].course):' · any course'}</span><div class="sp"></div>${hasRounds()?`<button class="btn sm" data-act="grp-round" data-k="${esc(n)}">Open round sheet</button>`:''}<button class="btn sm" data-act="grp-new" data-k="${esc(n)}">+ Add a time</button></div>
    <div class="tbl-wrap"><table class="cards"><thead><tr><th>Place</th><th>Days & time</th><th>Attendance</th><th>Starts</th><th>Students / seats</th><th>Status</th><th></th></tr></thead><tbody>
    ${gs.map(g=>{const b=booked(g.id);const full=g.capacity&&b>=g.capacity;return `<tr><td data-l="Place" class="ar" dir="auto"><b>${esc(g.location||'—')}</b></td><td data-l="Days & time" class="ar" dir="auto">${esc(g.schedule||'—')}</td><td data-l="Attendance">${esc(g.mode||'—')}</td><td data-l="Starts" class="num">${g.start_date?fmtDay(g.start_date):'—'}</td>
     <td data-l="Students / seats" class="n"><span class="pill ${full?'red':b?'green':''}">${b}${g.capacity?' / '+g.capacity:''}</span></td><td data-l="Status">${!g.active?'<span class="pill">Closed</span>':full?'<span class="pill red">Full</span>':'<span class="pill green">Open</span>'}</td>
@@ -1073,6 +1082,23 @@ async function syncGroupsFromRounds(){
       const loc=w.slice(0,i).join(' ')||t.place,sch=w.slice(i).join(' ')||null;const k=locKey(r.name)+'|'+AR(loc)+'|'+AR(sch);if(have.has(k))return;have.add(k);
       add.push({course:r.course||null,name:locKey(r.name),location:loc,schedule:sch,mode:/اونلاين|online/i.test(AR(loc))?'Online':'Offline',active:r.status!=='Closed'})})}
   if(add.length){await Q(S.sb.from('groups').insert(add));await loadRef()}await linkEntriesToGroups();return add.length}
+function rnRow(){return `<div class="row rn-row" style="align-items:flex-end;gap:8px"><div class="field"><label>Place</label><input class="inp ar rn-loc" dir="auto" placeholder="مدينة نصر / Online"></div><div class="field"><label>Days & time</label><input class="inp ar rn-sch" dir="auto" placeholder="الجمعة الساعة 5"></div><div class="field" style="max-width:120px"><label>Attendance</label><select class="inp rn-mode"><option>Offline</option><option>Online</option></select></div><div class="field" style="max-width:100px"><label>Max</label><input type="number" min="0" class="inp num rn-cap"></div><button type="button" class="btn sm ghost" data-act="rn-del" aria-label="Remove">✕</button></div>`}
+function newRoundModal(){S.modal={type:'rn'};const c=S.gf&&S.gf.course||'';
+  openModal(`${mhead('New round')}<div class="mb">
+   <div class="row"><div class="field"><label for="rn-course">Course <i>*</i></label><select class="inp" id="rn-course"><option value="">— Pick the course —</option>${S.courses.map(x=>`<option ${c===x.name?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+    <div class="field"><label for="rn-name">Round name <i>*</i></label><input class="inp" id="rn-name" placeholder="Graphic R10" autofocus></div>
+    <div class="field"><label for="rn-start">Start date</label><input type="date" class="inp" id="rn-start"></div></div>
+   <h3 style="margin:6px 0 0">Days & times in this round</h3><div class="hint">Sales will see only these times when they pick this round.</div>
+   <div id="rn-rows">${rnRow()}${rnRow()}</div><button type="button" class="btn sm" data-act="rn-add">+ Add another time</button>
+  </div><div class="mf"><button class="btn pri" data-act="rn-save">Create round</button><button class="btn" data-act="close">Cancel</button></div>`,true)}
+async function saveRound(){
+  const course=$('#rn-course').value,name=$('#rn-name').value.trim(),start=$('#rn-start').value||null;
+  if(!course){toast('Pick the course');$('#rn-course').focus();return}if(!name){toast('Write the round name');$('#rn-name').focus();return}
+  if(S.groups.some(g=>locKey(g.name)===locKey(name)&&g.course!==course)){toast('That round name is already used by another course');return}
+  const rows=[...document.querySelectorAll('.rn-row')].map(r=>({course,name,start_date:start,active:true,location:r.querySelector('.rn-loc').value.trim()||null,schedule:r.querySelector('.rn-sch').value.trim()||null,mode:r.querySelector('.rn-mode').value,capacity:r.querySelector('.rn-cap').value===''?null:+r.querySelector('.rn-cap').value})).filter(r=>r.location||r.schedule);
+  if(!rows.length){toast('Add at least one day & time');return}
+  if(await guard(()=>Q(S.sb.from('groups').insert(rows)),`Round added with ${rows.length} time${rows.length===1?'':'s'} ✓`)){closeModal();await loadRef();loadView()}
+}
 function groupModal(id,roundName){
   const g=id?S.groups.find(x=>x.id===+id):{active:true,mode:'Offline',course:S.gf&&S.gf.course||'',name:roundName||''};if(!id&&roundName){const o=S.groups.find(x=>locKey(x.name)===roundName);if(o)g.course=o.course}S.modal={type:'grp',id:id?+id:null};
   openModal(`${mhead(id?'Edit group':'New group')}<div class="mb">
@@ -2196,7 +2222,8 @@ document.addEventListener('change',async e=>{
   if(el.dataset.actCh==='r-group'){const m=el.selectedOptions[0]&&el.selectedOptions[0].dataset.mode;if(m)$('#r-att').value=m;return}
   if(el.dataset.actCh==='rr-kind'){await rrKindChange(el.value);return}
   if(el.dataset.actCh==='py-reason'){const b=resBalance(S.modal.res);if(el.value==='overpaid'){$('#py-amt').value=b.over||'';$('#py-close').checked=false}else if(el.value==='cancelled'){$('#py-amt').value=b.paid||'';$('#py-close').checked=true}return}
-  if(el.dataset.actCh==='r-course'){$('#r-group').innerHTML=groupOptions(el.value,true);updResPrice();return}
+  if(el.dataset.actCh==='r-course'){$('#r-round').innerHTML=roundOptions(el.value);$('#r-group').innerHTML=timeOptions('','');updResPrice();return}
+  if(el.dataset.actCh==='r-round'){$('#r-group').innerHTML=timeOptions($('#r-course').value,el.value);return}
   if(el.dataset.actCh==='r-plan'){updResPrice();return}
   if(el.dataset.actCh==='ms-pick'){const w=$('#ms-why');if(el.value==='__other'){w.value='';w.focus()}else if(el.value)w.value=el.value;if(el.value&&el.value!=='__other'&&/دفع|سحب/.test(el.value)){const r=document.querySelector('input[name=ms-st][value=Withdrawn]');if(r)r.checked=true}return}
   if(el.dataset.actCh==='i-lead'){const o=el.selectedOptions[0];if(o&&o.value){$('#i-name').value=o.dataset.n||'';$('#i-phone').value=o.dataset.p||'';$('#i-course').value=o.dataset.c||''}return}
@@ -2282,7 +2309,10 @@ document.addEventListener('click',async e=>{
   else if(act==='ab-open'){S.ab.open=S.ab.open===a.dataset.k?null:a.dataset.k;render()}
   else if(act==='ab-xls')agentBookXls();
   else if(act==='grp-round'){const r=(await Q(S.sb.from('rounds').select('id,name'))).find(x=>locKey(x.name)===a.dataset.k);if(!S.rd)S.rd={round:null,tab:'all',q:'',st:'',region:'',att:'in',ag:''};if(r){S.rd.round=r.id;S.rd.tab='all'}location.hash='rounds';return}
-  else if(act==='grp-new')groupModal(null,a.dataset.k||'');
+  else if(act==='grp-new'){if(a.dataset.k)groupModal(null,a.dataset.k);else newRoundModal()}
+  else if(act==='rn-add'){const b=$('#rn-rows');b.insertAdjacentHTML('beforeend',rnRow());return}
+  else if(act==='rn-del'){a.closest('.rn-row').remove();return}
+  else if(act==='rn-save')saveRound();
   else if(act==='grp-sync'){a.disabled=true;const n=await guard(()=>syncGroupsFromRounds());a.disabled=false;if(n!==false){toast(n===true||!n?'Everything is already here ✓':plural(n,'group')+' added ✓');loadView()}}
   else if(act==='grp-edit')groupModal(id);
   else if(act==='grp-save'){a.disabled=true;await saveGroup();a.disabled=false}
