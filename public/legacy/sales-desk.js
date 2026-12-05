@@ -179,7 +179,13 @@ async function enter(){
     const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='finance'?'refunds':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
   }catch(e){console.error(e);S.authMsg=errMsg(e)}
   S.booting=false;render();loadView();checkReminders(true);
+  if(S.me&&S.me.must_change_pw)forcePwModal();
 }
+function forcePwModal(){S.modal={type:'forcepw'};openModal(`<div class="mh"><h2>Choose your own password</h2></div><div class="mb"><p>Welcome <b class="ar">${esc(S.me.name)}</b>! You signed in with a starter password. Pick a new password only you know before you continue.</p><div class="field"><label for="fp-1">New password (8+ characters)</label><input class="inp" id="fp-1" type="password" autocomplete="new-password" autofocus></div><div class="field"><label for="fp-2">Type it again</label><input class="inp" id="fp-2" type="password" autocomplete="new-password"></div></div><div class="mf"><button class="btn pri" data-act="fp-save">Save password</button><button class="btn" data-act="logout">Sign out</button></div>`)}
+async function forcePwSave(){const a=$('#fp-1').value,b=$('#fp-2').value;if(a.length<8){toast('Use at least 8 characters');return}if(a!==b){toast("The two passwords don't match");return}if(/^adham2026$/i.test(a)){toast('Pick a different password from the starter one');return}
+  const btn=$('[data-act="fp-save"]');btn.disabled=true;const {error}=await S.sb.auth.updateUser({password:a});if(error){btn.disabled=false;toast(errMsg(error));return}
+  const {error:e2}=await S.sb.rpc('clear_must_change_pw');if(e2){btn.disabled=false;toast(errMsg(e2));return}
+  S.me.must_change_pw=false;if(S.profiles[S.me.id])S.profiles[S.me.id].must_change_pw=false;closeModal();toast('Password saved ✓')}
 async function doLogin(){
   const email=$('#lg-email').value.trim(),pw=$('#lg-pw').value;if(!email||!pw){toast('Enter your email and password');return}
   S.authBusy=true;S.authMsg='';render();
@@ -199,7 +205,7 @@ async function doSetup(){
     S.authBusy=false;await enter();
   }catch(e){S.authBusy=false;S.authMsg=errMsg(e);render()}
 }
-async function logout(){await S.sb.auth.signOut();S.me=null;S.rem=null;S.session=null;S.d={};location.hash='';await checkAdmin();render()}
+async function logout(){if(S.modal?.type==='forcepw')closeModal();await S.sb.auth.signOut();S.me=null;S.rem=null;S.session=null;S.d={};location.hash='';await checkAdmin();render()}
 
 /* ================= render ================= */
 function render(){
@@ -1691,7 +1697,7 @@ function bulkModal(){
    </tbody></table></div>
    <div class="row" style="margin-top:12px"><div class="field"><label for="bk-suf">Password = first name + these numbers</label><input class="inp" id="bk-suf" inputmode="numeric" autocomplete="off" placeholder="e.g. 1234"><div class="hint" id="bk-prev"></div></div>
     <div class="field"><label for="bk-pw">…or one password for everyone</label><input class="inp" id="bk-pw" autocomplete="off" placeholder="8+ characters"></div></div>
-   <div class="hint">Each person can change it after signing in (Change my password).</div>
+   <div class="hint">Everyone is asked to choose their own new password the first time they sign in.</div>
    <div id="bk-out"></div></div>
    <div class="mf"><button class="btn pri" data-act="bulk-go">Create accounts</button><button class="btn" data-act="close">Close</button></div>`,true);
   [...document.querySelectorAll('.bk-name')].forEach(el=>el.addEventListener('input',()=>{const m=$(`.bk-email[data-i="${el.dataset.i}"]`);if(m)m.value=bulkEmail(el.value)}));
@@ -1713,7 +1719,7 @@ async function bulkCreate(){
       const u=data.user;if(!u||(u.identities&&u.identities.length===0))throw new Error('email already has an account');
       await tmp.auth.signOut().catch(()=>{});
       const {error:ce}=await S.sb.rpc('admin_confirm_user',{p_user:u.id});if(ce)throw ce;
-      await Q(S.sb.from('profiles').insert({id:u.id,name:r.name,email:r.email,role:r.role,start_date:today(),takes_calls:true}));
+      await Q(S.sb.from('profiles').insert({id:u.id,name:r.name,email:r.email,role:r.role,start_date:today(),takes_calls:true,must_change_pw:true}));
       ok.push(r);const c=$(`.bk-on[data-i="${r.i}"]`);if(c){c.checked=false;c.disabled=true}
     }catch(e){console.error(e);bad.push(r.name+': '+errMsg(e))}
     await new Promise(z=>setTimeout(z,400));
@@ -2214,7 +2220,8 @@ document.addEventListener('click',async e=>{
   const act=a.dataset.act,id=a.dataset.id;
   if(act==='noop'){e.stopPropagation();return}
   if(act==='chip'){a.closest('.chip').classList.toggle('on',a.checked);return}
-  if(act==='bg'){if(e.target===a)closeModal();return}
+  if(act==='bg'){if(e.target===a&&S.modal?.type!=='forcepw')closeModal();return}
+  if(act==='fp-save'){forcePwSave();return}
   if(act==='close'){closeModal();return}
   if(act==='menu'){$('#rail').classList.toggle('open');return}
   if(act==='setup')return doSetup();
@@ -2366,7 +2373,7 @@ document.addEventListener('click',async e=>{
     else{const v=$('#off-def').value;row={key:'weekly_off',value:v==='none'?[]:[+v]}}
     if(await guard(()=>Q(S.sb.from('settings').upsert([row])),'Day off saved ✓')){S.settings[row.key]=row.value;S.d.att=null;clearDirty(a)}}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#modal-root').innerHTML)closeModal()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#modal-root').innerHTML&&S.modal?.type!=='forcepw')closeModal()});
 document.addEventListener('dragover',e=>{const d=e.target.closest&&e.target.closest('#drop');if(d){e.preventDefault();d.classList.add('over')}});
 document.addEventListener('dragleave',e=>{const d=e.target.closest&&e.target.closest('#drop');if(d)d.classList.remove('over')});
 document.addEventListener('drop',e=>{const d=e.target.closest&&e.target.closest('#drop');if(d){e.preventDefault();d.classList.remove('over');const f=e.dataTransfer.files[0];if(f)readFile(f)}});
