@@ -1542,7 +1542,7 @@ async function exportRoundXlsx(){
   XL.utils.book_append_sheet(wb,build([...moved,...D.ents],true),nm(r.name));
   const G=D.G||(D.G=roundGroups(D.ents,r.name));
   const block=es=>{const a=es.filter(e=>inRound(e)),b=es.filter(e=>!inRound(e));return [...a,null,null,'bar',...b]};
-  if(src&&src.groups&&src.groups.length)src.groups.forEach(g=>{const pl=[];D.ents.forEach(e=>((e.cell_colors&&e.cell_colors.gt)||[]).forEach(q=>{if(q.t===g)pl.push({e,q})}));let list;
+  if(src&&src.groups)src.groups.forEach(g=>{const pl=[];D.ents.forEach(e=>((e.cell_colors&&e.cell_colors.gt)||[]).forEach(q=>{if(q.t===g)pl.push({e,q})}));let list;
     if(pl.length){list=[];pl.forEach(({e,q})=>list[q.r]={...e,_gq:q});const bar=(src.bars||{})[g];if(bar!=null&&!list[bar])list[bar]='bar';(((src.bars||{})._loose||{})[g]||[]).forEach(q=>{if(!list[q.r])list[q.r]={_gq:q}});list=Array.from(list,x=>x||null)}else list=block(D.ents.filter(e=>locKey(e.location)===locKey(g)));
     XL.utils.book_append_sheet(wb,build(list,false),nm(g))});
   else{G.tabs.forEach(t=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>G.tabOf(e)===t.key)),false),nm(t.label)));
