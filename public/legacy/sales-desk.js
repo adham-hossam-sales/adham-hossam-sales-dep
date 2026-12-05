@@ -181,6 +181,7 @@ async function enter(){
     const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='finance'?'refunds':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
   }catch(e){console.error(e);S.authMsg=errMsg(e)}
   S.booting=false;render();loadView();checkReminders(true);
+  if(!S._asTimer)S._asTimer=setInterval(()=>autoSyncRounds().catch(()=>{}),5*60e3);setTimeout(()=>autoSyncRounds().catch(()=>{}),8000);
   if(S.me&&S.me.must_change_pw)forcePwModal();
 }
 function forcePwModal(){S.modal={type:'forcepw'};openModal(`<div class="mh"><h2>Choose your own password</h2></div><div class="mb"><p>Welcome <b class="ar">${esc(S.me.name)}</b>! You signed in with a starter password. Pick a new password only you know before you continue.</p><div class="field"><label for="fp-1">New password (8+ characters)</label><input class="inp" id="fp-1" type="password" autocomplete="new-password" autofocus></div><div class="field"><label for="fp-2">Type it again</label><input class="inp" id="fp-2" type="password" autocomplete="new-password"></div></div><div class="mf"><button class="btn pri" data-act="fp-save">Save password</button><button class="btn" data-act="logout">Sign out</button></div>`)}
@@ -1356,6 +1357,7 @@ const NONE_LBL='Group not chosen';
 /* attending = will sit in this round. "Later start" means they moved on to a later round, so they are not counted */
 const inRound=e=>e.status==='Active'||e.status==='Deferred in';
 async function loadRounds(){
+  if(!S._asBusy&&Date.now()-(S._asLast||0)>60e3)setTimeout(()=>autoSyncRounds(true).catch(()=>{}),300);
   if(!S.rd)S.rd={round:null,tab:'all',q:'',st:'',region:'',att:'in',ag:''};loadSeats();
   const [rounds,ents]=await Promise.all([Q(S.sb.from('rounds').select('*')),S.rd.round?all(()=>S.sb.from('round_entries').select('*').eq('round_id',S.rd.round).order('sort',{nullsFirst:false}).order('id')):all(()=>S.sb.from('round_entries').select('round_id,status,location'))]);
   rounds.sort((a,b)=>(a.status==='Closed')-(b.status==='Closed')||rnum(b.name)-rnum(a.name)||a.name.localeCompare(b.name));
@@ -1516,6 +1518,7 @@ let XLSXS=null;
 async function styledXlsx(){if(XLSXS)return XLSXS;const old=window.XLSX;try{await new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';s.onload=res;s.onerror=rej;document.head.appendChild(s)});XLSXS=window.XLSX!==old?window.XLSX:null}catch(e){XLSXS=null}window.XLSX=old;return XLSXS}
 const AR_DIG=n=>String(n).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
 async function exportRoundXlsx(){
+  if(S.rd&&S.rd.round&&(setting('round_sync',{})||{})[S.rd.round]){toast('Getting the latest from the Google Sheet…');try{for(let i=0;i<30&&S._asBusy;i++)await new Promise(r=>setTimeout(r,1000));await autoSyncRounds(true);await loadRounds()}catch(e){console.warn(e)}}
   const D=S.d.rounds;const r=D.rounds.find(x=>x.id===S.rd.round);if(!r)return;toast('Preparing the Excel file…');
   const X=await styledXlsx();const XL=X||XLSX;
   /* people who started in this round and were deferred on: they now live in a later round, but the sheet keeps them here in orange */
@@ -1578,7 +1581,7 @@ function readGroupTabs(wb,groups,rows){const bars={};const loose={};bars._loose=
       const gv=[],gc=[];for(let c=0;c<12;c++){const x=ws[XLSX.utils.encode_cell({r,c})];gv.push(x?clean(x.w??String(x.v??'')):'');gc.push(x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF')}
       while(gv.length&&gv[gv.length-1]==='')gv.pop();const q={t,r,v:gv};if(gc.some(c=>c!=='FFFFFF'))q.c=gc;const m=Object.assign({},e.cell_colors||{});m.gt=[...(m.gt||[]),q];e.cell_colors=m}});
   return bars}
-const canon=v=>v&&typeof v==='object'&&!Array.isArray(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v??null);
+const canon=v=>Array.isArray(v)?'['+v.map(canon).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v??null);
 async function planSync(roundName,rows){const r=await Q(S.sb.from('rounds').select('*').eq('name',roundName).maybeSingle());
   const have=r?await all(()=>S.sb.from('round_entries').select('*').eq('round_id',r.id)):[];
   const pool={};have.forEach(h=>{const k=digits(h.phone)||('n:'+clean(h.name));(pool[k]=pool[k]||[]).push(h)});Object.values(pool).forEach(a=>a.sort((x,y)=>(x.sort??1e9)-(y.sort??1e9)));
@@ -1596,6 +1599,25 @@ async function applySync(roundName,region,plan){const r=plan.round||await ensure
   let n=plan.add.length+plan.upd.length+plan.same.length;for(const h of plan.extra.sort((a,b)=>(a.sort??1e9)-(b.sort??1e9))){n++;if(h.sort!==n)await Q(S.sb.from('round_entries').update({sort:n}).eq('id',h.id))}
   const m=Object.assign({},setting('round_sync',{}));m[r.id]=plan.src;await Q(S.sb.from('settings').upsert([{key:'round_sync',value:m}]));S.settings.round_sync=m;
   return r}
+/* keep the rounds in step with their Google Sheets on their own: every few minutes while an admin has the system open,
+   when the Rounds page opens, and right before an Excel export. New "Round N" tabs in a linked sheet become rounds by themselves. Never deletes. */
+async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src.url);if(!wb.Sheets[src.tab])return null;const rows=readSyncTab(wb,src.tab);
+  const locs=new Set(rows.map(e=>locKey(e.location)).filter(Boolean));const groups=wb.SheetNames.filter(n=>n!==src.tab&&locs.has(locKey(n)));const bars=readGroupTabs(wb,groups,rows);
+  const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
+  if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
+  await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
+async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;if(!force&&Date.now()-(S._asLast||0)<4*60e3)return;
+  const m=setting('round_sync',{})||{};if(!Object.keys(m).length)return;S._asBusy=true;let add=0,upd=0,made=[];
+  try{delete S._books;const rounds=await Q(S.sb.from('rounds').select('id,name,course,region'));const byId=Object.fromEntries(rounds.map(r=>[r.id,r]));
+    for(const [rid,src] of Object.entries(m)){const r=byId[rid];if(!r||!src||!src.url)continue;try{const x=await syncOneRound(rid,src,r.name);if(x){add+=x.add;upd+=x.upd}}catch(e){console.warn('round sync',r.name,e)}}
+    /* new round tabs ("Round 44") in a sheet we already follow */
+    const urls=[...new Set(Object.values(m).map(x=>x&&x.url).filter(Boolean))];
+    for(const url of urls){try{const wb=await fetchSheetBook(url);const tabs=new Set(Object.values(setting('round_sync',{})).filter(x=>x&&x.url===url).map(x=>x.tab));
+      const sib=rounds.find(r=>m[r.id]&&m[r.id].url===url&&r.course);
+      for(const t of wb.SheetNames.filter(n=>/^round\s*\d+$/i.test(n.trim())&&!tabs.has(n))){if(rounds.some(r=>locKey(r.name)===locKey(t)&&m[r.id]))continue;
+        const r=await ensureRound(t.trim(),'Cairo');if(sib&&!r.course)await Q(S.sb.from('rounds').update({course:sib.course}).eq('id',r.id));const x=await syncOneRound(r.id,{url,tab:t},r.name);made.push(t);if(x)add+=x.add}}catch(e){console.warn('round discover',e)}}
+    if(add||upd||made.length){if(made.length||add)toast(`Rounds updated from Google Sheets: ${add} new${upd?', '+upd+' updated':''}${made.length?' · new round '+made.join(', '):''}`);if(S.view==='rounds'&&!S.modal)loadView()}}
+  finally{S._asLast=Date.now();S._asBusy=false}}
 function syncModal(){const D=S.d.rounds;const cur=S.rd.round?D.rounds.find(x=>x.id===S.rd.round):null;const src=cur?(setting('round_sync',{})[cur.id]||{}):{};
   S.modal={type:'rsync'};
   openModal(`${mhead('Sync from the Google Sheet')}<div class="mb">
