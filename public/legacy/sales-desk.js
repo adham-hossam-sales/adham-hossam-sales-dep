@@ -1524,25 +1524,26 @@ async function exportRoundXlsx(){
     try{const or=pats.map(p=>`notes.ilike.%${p}%`).join(',');const got=await all(()=>S.sb.from('round_entries').select('*').neq('round_id',r.id).or(or));
       const later=new Map(D.rounds.map(x=>[x.id,x]));moved=got.filter(e=>{const rr=later.get(e.round_id);return !rr||!rnum(rr.name)||rnum(rr.name)>n}).map(e=>({...e,status:'Deferred out',notes:[e.notes,'→ '+((later.get(e.round_id)||{}).name||'later round')].filter(Boolean).join(' / ')}))}catch(e){moved=[]}}
   /* same look as the Google round sheet: Arial 12, centred, wrapped; the status colour fills the whole row; on active rows the day's date cell is light green and the e-mail light blue */
-  const have=new Set(D.ents.map(e=>digits(e.phone)).filter(Boolean));moved=moved.filter(e=>!have.has(digits(e.phone)));
+  const src=(setting('round_sync',{})||{})[r.id];const have=new Set(D.ents.map(e=>digits(e.phone)).filter(Boolean));moved=src?[]:moved.filter(e=>!have.has(digits(e.phone)));
   const num=v=>{const t=String(v??'').trim();return /^\d+$/.test(t)&&t.length<16?+t:t};
   const ph=p=>{const d=String(p||'').replace(/[^\d]/g,'');return /^01\d{9}$/.test(d)?+d.slice(1):String(p||'').replace(/^0(?=1\d{9}\b)/,'')};
   const W=[53,67,187,122,74,142,119,163,164,236,344,100].map(px=>({wpx:px}));
   const base={font:{name:'Arial',sz:12},alignment:{horizontal:'center',vertical:'bottom',wrapText:true}};
   const fill=rgb=>({fill:{patternType:'solid',fgColor:{rgb}}});
   const build=(list,main)=>{let prev=null;const rows=list.map(e=>{if(!e||e==='bar')return {e};const show=main?(e.show_date!=null?(e.show_date?e.booked_on||'':''):(e.booked_on&&e.booked_on!==prev?e.booked_on:'')):'';if(main)prev=e.booked_on||prev;
-      return {e,v:[show,e.ref||'',e.name||'',ph(e.phone),e.deposit??'',e.received_on||'',e.agent||'',e.location||'',e.plan||'',e.notes||'',e.email||'',''].map((x,i)=>i===1||i===4?num(x):x)}});
+      return {e,v:[show,e.ref||'',e.name||'',e.cell_colors&&e.cell_colors.ph?num(e.cell_colors.ph):ph(e.phone),e.deposit??'',e.received_on||'',e.agent||'',e.location||'',e.plan||'',e.notes||'',e.email||'',''].map((x,i)=>i===1||i===4?num(x):x)}});
     const ws=XL.utils.aoa_to_sheet(rows.map(x=>x.v||[]).concat(rows.length?[]:[[]]));ws['!cols']=W;
     if(X)rows.forEach((x,ri)=>{for(let ci=0;ci<12;ci++){const a=XL.utils.encode_cell({r:ri,c:ci});if(!ws[a])ws[a]={t:'s',v:''};let st={...base};
-      if(x.e==='bar')st={...st,...fill('000000')};else if(x.e){const c=XCOL[x.e.status];if(c)st={...st,...fill(c)};else if(main&&ci===0&&x.v[0])st={...st,...fill('B6D7A8')};else if(main&&ci===10&&x.v[10])st={...st,...fill('A4C2F4')};const o=main&&x.e.cell_colors&&x.e.cell_colors[ci];if(o)st={...st,...fill(o)}}
+      if(x.e==='bar')st={...st,...fill('000000')};else if(x.e){const c=XCOL[x.e.status];if(c)st={...st,...fill(c)};else if(main&&ci===0&&x.v[0])st={...st,...fill('B6D7A8')};else if(main&&ci===10&&x.v[10])st={...st,...fill('A4C2F4')};const o=main&&x.e.cell_colors&&x.e.cell_colors.c&&x.e.cell_colors.c[ci];if(o)st={...st,...fill(o)}}
       ws[a].s=st}});
     const end=Math.max(rows.length-1,0);ws['!ref']=XL.utils.encode_range({s:{r:0,c:0},e:{r:end,c:11}});return ws};
   const wb=XL.utils.book_new();const used=new Set();const nm=s=>{let k0=String(s).replace(/[\\\/\?\*\[\]:]/g,' ').slice(0,31).trim()||'Sheet';let k=k0,i=2;while(used.has(k)){k=k0.slice(0,28)+' '+i++}used.add(k);return k};
   XL.utils.book_append_sheet(wb,build([...moved,...D.ents],true),nm(r.name));
   const G=D.G||(D.G=roundGroups(D.ents,r.name));
   const block=es=>{const a=es.filter(e=>inRound(e)),b=es.filter(e=>!inRound(e));return [...a,null,null,'bar',...b]};
-  const src=(setting('round_sync',{})||{})[r.id];
-  if(src&&src.groups&&src.groups.length)src.groups.forEach(g=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>locKey(e.location)===locKey(g))),false),nm(g)));
+  if(src&&src.groups&&src.groups.length)src.groups.forEach(g=>{const es=D.ents.filter(e=>e.cell_colors&&e.cell_colors.g===g);let list;
+    if(es.length){list=[];es.forEach(e=>list[e.cell_colors.gr]=e);const bar=(src.bars||{})[g];if(bar!=null&&!list[bar])list[bar]='bar';list=Array.from(list,x=>x||null)}else list=block(D.ents.filter(e=>locKey(e.location)===locKey(g)));
+    XL.utils.book_append_sheet(wb,build(list,false),nm(g))});
   else{G.tabs.forEach(t=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>G.tabOf(e)===t.key)),false),nm(t.label)));
   if(G.none.length)XL.utils.book_append_sheet(wb,build(block(G.none),false),nm(NONE_LBL))}
 
@@ -1564,9 +1565,16 @@ function readSyncTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])return 
     e.show_date=!!clean(raw[0]);if(e.booked_on)day=e.booked_on;else if(day)e.booked_on=day;
     const col=c=>{const x=ws[XLSX.utils.encode_cell({r,c})];return x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF'};
     const cs=[2,3,0].map(col).find(c=>SYNC_COL[c]);e.status=SYNC_COL[cs]||'Active';
-    const vv=raw.map(clean);const over={};for(let c=0;c<12;c++){const k=col(c);if(k!==baseCellColor(e.status,c,vv))over[c]=k}e.cell_colors=Object.keys(over).length?over:null;
+    const vv=raw.map(clean);const over={};for(let c=0;c<12;c++){const k=col(c);if(k!==baseCellColor(e.status,c,vv))over[c]=k}const meta={};if(Object.keys(over).length)meta.c=over;const rp=clean(raw[3]);if(rp&&rp!==e.phone)meta.ph=rp;e.cell_colors=Object.keys(meta).length?meta:null;
     e.sort=++n;e.location=e.location?locKey(e.location):null;out.push(e)}
   return out}
+/* the sheet's group tabs keep their own order and a black bar before the people who left: remember where each person sits */
+function readGroupTabs(wb,groups,rows){const bars={};const byPh={};rows.forEach(e=>{const k=digits(e.phone);if(k)(byPh[k]=byPh[k]||[]).push(e)});
+  (groups||[]).forEach(t=>{const ws=wb.Sheets[t];if(!ws||!ws['!ref'])return;const R=XLSX.utils.decode_range(ws['!ref']);
+    for(let r=R.s.r;r<=R.e.r;r++){const a=ws[XLSX.utils.encode_cell({r,c:2})]||ws[XLSX.utils.encode_cell({r,c:0})];const k=a&&a.s&&a.s.fgColor&&a.s.fgColor.rgb?String(a.s.fgColor.rgb).slice(-6).toUpperCase():'';
+      const ph=digits(clean((ws[XLSX.utils.encode_cell({r,c:3})]||{}).w||''));if(!ph&&k==='000000'&&bars[t]==null){bars[t]=r;continue}
+      const es=byPh[ph];if(!es)continue;const e=es.find(x=>!(x.cell_colors&&x.cell_colors.g))||es[0];e.cell_colors=Object.assign({},e.cell_colors||{},{g:t,gr:r})}});
+  return bars}
 async function planSync(roundName,rows){const r=await Q(S.sb.from('rounds').select('*').eq('name',roundName).maybeSingle());
   const have=r?await all(()=>S.sb.from('round_entries').select('*').eq('round_id',r.id)):[];
   const pool={};have.forEach(h=>{const k=digits(h.phone)||('n:'+clean(h.name));(pool[k]=pool[k]||[]).push(h)});Object.values(pool).forEach(a=>a.sort((x,y)=>(x.sort??1e9)-(y.sort??1e9)));
@@ -1597,7 +1605,7 @@ async function syncAct(act){const url=$('#sy-url').value.trim(),out=$('#sy-out')
   try{if(act==='sy-load'){out.innerHTML='<div class="empty"><span class="spin"></span> Reading the sheet…</div>';const wb=await fetchSheetBook(url);const cur=$('#sy-tab').value;
       $('#sy-tab').innerHTML=wb.SheetNames.map(n=>`<option ${n===cur||n===$('#sy-round').value?'selected':''}>${esc(n)}</option>`).join('');out.innerHTML='';return}
     const tab=$('#sy-tab').value,rn=$('#sy-round').value.trim();if(!url||!tab||!rn){toast('Add the link, the tab and the round');return}
-    if(act==='sy-prev'){out.innerHTML='<div class="empty"><span class="spin"></span> Comparing…</div>';const wb=await fetchSheetBook(url);const rows=readSyncTab(wb,tab);const plan=await planSync(rn,rows);const locs=new Set(rows.map(e=>locKey(e.location)).filter(Boolean));plan.src={url,tab,groups:wb.SheetNames.filter(n=>n!==tab&&locs.has(locKey(n)))};S._sync={rn,plan};
+    if(act==='sy-prev'){out.innerHTML='<div class="empty"><span class="spin"></span> Comparing…</div>';const wb=await fetchSheetBook(url);const rows=readSyncTab(wb,tab);const locs=new Set(rows.map(e=>locKey(e.location)).filter(Boolean));const groups=wb.SheetNames.filter(n=>n!==tab&&locs.has(locKey(n)));const bars=readGroupTabs(wb,groups,rows);const plan=await planSync(rn,rows);plan.src={url,tab,groups,bars};S._sync={rn,plan};
       const st={};rows.forEach(e=>st[e.status]=(st[e.status]||0)+1);
       out.innerHTML=`<div class="card" style="background:var(--bg)"><b>${rows.length}</b> rows in the tab (${Object.entries(st).map(([k,v])=>esc(k)+' '+v).join(' · ')})<br>
        <b>${plan.add.length}</b> new · <b>${plan.upd.length}</b> to update · ${plan.same.length} unchanged · ${plan.extra.length} only in the system (kept)
