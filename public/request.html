@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>طلب تأجيل أو سحب · Adham Hossam</title>
+<link rel="icon" href="/favicon.png">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{--brand:#72233A;--brand2:#8E3350;--bg:#F6F2F3;--card:#fff;--ink:#1E1A1C;--mute:#6B6266;--line:#E6DDE0;--ok:#15803D;--bad:#B42318;--blue:#0E7490}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;font-size:16px;line-height:1.5}
+  header{background:var(--brand);color:#fff;padding:18px 16px 22px}
+  header .in{max-width:560px;margin:0 auto;display:flex;align-items:center;gap:12px}
+  header img{width:40px;height:40px;border-radius:10px;background:#fff}
+  header h1{font-size:19px;margin:0}
+  header p{margin:2px 0 0;font-size:13px;opacity:.85}
+  main{max-width:560px;margin:-10px auto 40px;padding:0 12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+  .step{font-size:12px;font-weight:700;color:var(--brand2);margin-bottom:6px;letter-spacing:.2px}
+  label{display:block;font-weight:600;font-size:14px;margin:10px 0 5px}
+  label i{color:var(--bad);font-style:normal}
+  input,select,textarea{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+  input:focus,select:focus,textarea:focus{outline:2px solid #E7C4CF;border-color:var(--brand2)}
+  textarea{min-height:70px;resize:vertical}
+  .row{display:flex;gap:8px}
+  .row>*{flex:1}
+  button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:11px 16px;font-weight:700}
+  .pri{background:var(--brand);color:#fff;width:100%;padding:14px;font-size:17px}
+  .pri:disabled{opacity:.5;cursor:not-allowed}
+  .sec{background:#F1E7EA;color:var(--brand)}
+  .seg{display:flex;gap:8px}
+  .seg button{flex:1;background:#fff;border:2px solid var(--line);color:var(--ink);padding:14px 8px;font-size:16px}
+  .seg button.on.defer{border-color:var(--blue);background:#E6F6F9;color:var(--blue)}
+  .seg button.on.withdraw{border-color:var(--bad);background:#FDECEA;color:var(--bad)}
+  .stu{border:2px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;align-items:center}
+  .stu.on{border-color:var(--brand);background:#FBF5F7}
+  .stu b{display:block}
+  .stu small{color:var(--mute)}
+  .tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#EEE;white-space:nowrap}
+  .tag.A{background:#E8F5EC;color:var(--ok)}.tag.W{background:#FDECEA;color:var(--bad)}.tag.D{background:#E6F6F9;color:var(--blue)}
+  .note{font-size:13px;color:var(--mute);margin-top:6px}
+  .warn{background:#FFF7ED;border:1px solid #FED7AA;color:#9A3412;border-radius:10px;padding:10px 12px;font-size:14px;margin-top:8px}
+  .err{color:var(--bad);font-size:14px;margin-top:8px;min-height:1px}
+  .hide{display:none}
+  .done{text-align:center;padding:28px 16px}
+  .done .ic{width:56px;height:56px;border-radius:50%;background:#E8F5EC;color:var(--ok);display:flex;align-items:center;justify-content:center;font-size:30px;margin:0 auto 10px}
+  .sum{text-align:right;background:var(--bg);border-radius:10px;padding:10px 12px;margin:12px 0;font-size:14px}
+</style>
+</head>
+<body>
+<header><div class="in"><img src="/logo.png" alt="" onerror="this.style.display='none'"><div><h1>طلب تأجيل أو سحب</h1><p>لتيم ليدرز المنتورز · الطلب بيوصل للسيلز ديبارتمنت على طول</p></div></div></header>
+<main>
+  <div id="bad" class="card hide"><b>اللينك ده مش شغال.</b><div class="note">اطلب اللينك الصحيح من أسر.</div></div>
+
+  <form id="f" class="hide" autocomplete="off">
+    <div class="card">
+      <div class="step">١ · انت مين</div>
+      <label for="by">اسمك <i>*</i></label>
+      <input id="by" required placeholder="مثلاً: نهى">
+    </div>
+
+    <div class="card">
+      <div class="step">٢ · الطالب</div>
+      <label for="ph">رقم الطالب <i>*</i></label>
+      <div class="row"><input id="ph" inputmode="tel" required placeholder="01xxxxxxxxx" style="flex:2"><button type="button" class="sec" id="find">دوّر</button></div>
+      <div id="res"></div>
+      <div id="manual" class="hide">
+        <div class="warn">الرقم ده مش لاقيينه في أي راوند. اكتب بياناته والطلب هيتراجع قبل ما يتنفذ.</div>
+        <label for="mn">اسم الطالب <i>*</i></label><input id="mn">
+        <div class="row"><div><label for="mr">الراوند</label><input id="mr" placeholder="مثلاً: Round 41"></div><div><label for="mg">الجروب</label><input id="mg" placeholder="مثلاً: التجمع السبت ٢"></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="step">٣ · الطلب</div>
+      <div class="seg"><button type="button" class="defer" data-k="defer">تأجيل</button><button type="button" class="withdraw" data-k="withdraw">سحب</button></div>
+      <div id="dfr" class="hide">
+        <label for="tr">يأجل لأنهي راوند <i>*</i></label><select id="tr"></select>
+        <label for="tg">المعاد في الراوند الجديدة</label><select id="tg"></select>
+      </div>
+      <label for="rs">السبب <i>*</i></label>
+      <select id="rs" required>
+        <option value="">— اختار —</option>
+        <option>ظروف مادية / مش قادر يدفع القسط</option><option>امتحانات / دراسة</option><option>شغل / مواعيد مش مناسبة</option>
+        <option>سفر</option><option>ظروف صحية</option><option>ظروف عائلية</option><option>مش عاجبه الكورس</option><option>مش بيرد خالص</option><option>سبب تاني</option>
+      </select>
+      <label for="ss">وصل لحد أنهي سيشن</label><input id="ss" placeholder="مثلاً: كونتنت ٢">
+      <label for="nt">ملاحظات</label><textarea id="nt" placeholder="أي تفاصيل تانية"></textarea>
+    </div>
+
+    <button class="pri" id="go" type="submit" disabled>ابعت الطلب</button>
+    <div class="err" id="err"></div>
+  </form>
+
+  <div id="ok" class="card done hide"><div class="ic">✓</div><h2 style="margin:0 0 4px">الطلب وصل</h2><div class="sum" id="sum"></div><button class="sec" id="again">طلب جديد</button></div>
+</main>
+<script>
+(function(){
+  const URL_='https://iullsdhjaifrqhoymwkf.supabase.co',KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml1bGxzZGhqYWlmcnFob3ltd2tmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNDUxNDgsImV4cCI6MjExMDYyMTE0OH0.vxGtFm45QlANu3wZxwPXL0k51w9AYBMmGoQ9M6tzDsg';
+  const sb=supabase.createClient(URL_,KEY,{auth:{persistSession:false}});
+  const code=new URLSearchParams(location.search).get('k')||'';
+  const $=id=>document.getElementById(id);
+  const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const ST={'Active':['A','في الراوند'],'Deferred in':['D','متأجل ليها'],'Deferred out':['D','متأجل منها'],'Withdrawn':['W','ساحب'],'Later start':['D','هيبدأ بعدين'],'Refunded':['W','ريفاند']};
+  let targets=[],stu=null,kind='',found=false;
+  try{$('by').value=localStorage.getItem('rr_by')||''}catch(e){}
+  async function init(){
+    if(!code){$('bad').classList.remove('hide');return}
+    const {data,error}=await sb.rpc('rr_targets',{p_code:code});
+    if(error){$('bad').classList.remove('hide');return}
+    targets=data||[];$('f').classList.remove('hide');
+  }
+  function fillTargets(){
+    const course=stu&&stu.course;const list=targets.filter(t=>!course||!t.course||t.course===course).filter(t=>!stu||t.round!==stu.round);
+    $('tr').innerHTML='<option value="">— اختار الراوند —</option>'+list.map(t=>`<option>${esc(t.round)}</option>`).join('');fillGroups();
+  }
+  function fillGroups(){
+    const t=targets.find(x=>x.round===$('tr').value);const g=t?t.groups:[];
+    $('tg').innerHTML='<option value="">لسه مش محدد</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
+  }
+  function check(){
+    let ok=$('by').value.trim()&&kind&&$('rs').value&&(stu||(found===false&&$('mn').value.trim()&&$('ph').value.replace(/\D/g,'').length>=10));
+    if(kind==='defer'&&!$('tr').value)ok=false;$('go').disabled=!ok;
+  }
+  async function find(){
+    const ph=$('ph').value;$('err').textContent='';stu=null;$('res').innerHTML='<div class="note">بيدوّر…</div>';$('manual').classList.add('hide');
+    const {data,error}=await sb.rpc('rr_lookup',{p_code:code,p_phone:ph});
+    if(error){$('res').innerHTML='';$('err').textContent='حصلت مشكلة، جرّب تاني.';return}
+    const rows=data||[];found=rows.length>0;
+    if(!rows.length){$('res').innerHTML='';$('manual').classList.remove('hide');fillTargets();check();return}
+    $('res').innerHTML=rows.map((r,i)=>{const s=ST[r.status]||['',r.status];return `<div class="stu" data-i="${i}"><div><b>${esc(r.name||'—')}</b><small>${esc(r.round)}${r.group?' · '+esc(r.group):''}</small></div><span class="tag ${s[0]}">${esc(s[1])}</span></div>`}).join('')+(rows.length>1?'<div class="note">اختار الصف الصح.</div>':'');
+    const pick=i=>{stu=rows[i];[...document.querySelectorAll('.stu')].forEach((e,j)=>e.classList.toggle('on',j===i));fillTargets();check()};
+    document.querySelectorAll('.stu').forEach(e=>e.onclick=()=>pick(+e.dataset.i));
+    const act=rows.findIndex(r=>r.status==='Active'||r.status==='Deferred in');pick(act>=0?act:0);
+  }
+  $('find').onclick=find;
+  $('ph').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();find()}});
+  $('ph').addEventListener('input',()=>{stu=null;found=null;$('res').innerHTML='';$('manual').classList.add('hide');check()});
+  document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;document.querySelectorAll('.seg button').forEach(x=>x.classList.toggle('on',x===b));$('dfr').classList.toggle('hide',kind!=='defer');if(kind==='defer')fillTargets();check()});
+  $('tr').onchange=()=>{fillGroups();check()};
+  ['by','rs','mn','tg'].forEach(id=>$(id).addEventListener('input',check));$('rs').onchange=check;
+  $('f').onsubmit=async e=>{
+    e.preventDefault();$('go').disabled=true;$('err').textContent='';
+    const tg=$('tg');const p={kind,phone:$('ph').value.trim(),student_name:stu?stu.name:$('mn').value.trim(),entry_id:stu?stu.entry_id:'',
+      from_round:stu?stu.round:$('mr').value.trim(),from_group:stu?(stu.group||''):$('mg').value.trim(),
+      to_round:kind==='defer'?$('tr').value:'',to_group_id:kind==='defer'?tg.value:'',to_group:kind==='defer'&&tg.value?tg.options[tg.selectedIndex].text:'',
+      reason:$('rs').value,session_reached:$('ss').value.trim(),sent_by:$('by').value.trim(),notes:$('nt').value.trim()};
+    const {error}=await sb.rpc('rr_submit',{p_code:code,p});
+    if(error){$('err').textContent='الطلب ماتبعتش، جرّب تاني.';$('go').disabled=false;return}
+    try{localStorage.setItem('rr_by',p.sent_by)}catch(e){}
+    $('sum').innerHTML=`<b>${kind==='defer'?'تأجيل':'سحب'}</b> · ${esc(p.student_name)}<br>${esc(p.from_round||'')}${p.from_group?' · '+esc(p.from_group):''}${kind==='defer'?'<br>إلى: '+esc(p.to_round)+(p.to_group?' · '+esc(p.to_group):' · المعاد لسه مش محدد'):''}<br>السبب: ${esc(p.reason)}`;
+    $('f').classList.add('hide');$('ok').classList.remove('hide');window.scrollTo(0,0);
+  };
+  $('again').onclick=()=>{const by=$('by').value;$('f').reset();$('by').value=by;stu=null;kind='';found=null;$('res').innerHTML='';$('manual').classList.add('hide');$('dfr').classList.add('hide');document.querySelectorAll('.seg button').forEach(x=>x.classList.remove('on'));$('ok').classList.add('hide');$('f').classList.remove('hide');check()};
+  init();
+})();
+</script>
+</body>
+</html>
