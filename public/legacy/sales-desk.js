@@ -1658,7 +1658,8 @@ async function applySync(roundName,region,plan){const r=plan.round||await ensure
   for(const u of plan.upd)await Q(S.sb.from('round_entries').update({...u.patch,source:'sync',updated_by:S.me.id}).eq('id',u.h.id));
   /* rows that exist only in the system go after the sheet's rows, keeping their order */
   let n=plan.add.length+plan.upd.length+plan.same.length;for(const h of plan.extra.sort((a,b)=>(a.sort??1e9)-(b.sort??1e9))){n++;if(h.sort!==n)await Q(S.sb.from('round_entries').update({sort:n}).eq('id',h.id))}
-  const m=Object.assign({},setting('round_sync',{}));m[r.id]=plan.src;await Q(S.sb.from('settings').upsert([{key:'round_sync',value:m}]));S.settings.round_sync=m;
+  /* read the saved list fresh: another open window may have added rounds since this one loaded */
+  const fresh=await Q(S.sb.from('settings').select('value').eq('key','round_sync').maybeSingle());const m=Object.assign({},(fresh&&fresh.value)||{},setting('round_sync',{}),(fresh&&fresh.value)||{});m[r.id]=plan.src;await Q(S.sb.from('settings').upsert([{key:'round_sync',value:m}]));S.settings.round_sync=m;
   return r}
 /* keep the rounds in step with their Google Sheets on their own: every few minutes while an admin has the system open,
    when the Rounds page opens, and right before an Excel export. New "Round N" tabs in a linked sheet become rounds by themselves. Never deletes. */
@@ -1695,7 +1696,11 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;if(!force&&Date.now()-(S._asLast||0)<4*60e3)return;
+const APP_VER=53;
+async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
+  /* an older copy of the app left open in another tab reloads itself instead of syncing with old rules */
+  try{const v=await Q(S.sb.from('settings').select('value').eq('key','app_version').maybeSingle());const want=v?+v.value:0;if(want>APP_VER){location.reload();return}if(want<APP_VER)await Q(S.sb.from('settings').upsert([{key:'app_version',value:APP_VER}]))}catch(e){}
+  try{const f=await Q(S.sb.from('settings').select('value').eq('key','round_sync').maybeSingle());if(f&&f.value)S.settings.round_sync=f.value}catch(e){}if(!force&&Date.now()-(S._asLast||0)<4*60e3)return;
   try{const n=await applyRequests();if(n&&S.view==='requests'&&!S.modal)loadView()}catch(e){console.warn('requests',e)}
   const m=setting('round_sync',{})||{};if(!Object.keys(m).length)return;S._asBusy=true;let add=0,upd=0,made=[];
   try{delete S._books;const rounds=await Q(S.sb.from('rounds').select('id,name,course,region'));const byId=Object.fromEntries(rounds.map(r=>[r.id,r]));
