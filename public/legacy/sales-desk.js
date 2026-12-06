@@ -1626,7 +1626,7 @@ async function fetchSheetBook(url){const id=(String(url).match(/\/d\/([\w-]+)/)|
 function cellTxt(x){if(!x)return '';if(x.t==='n'&&(x.w==null||/e[+-]/i.test(x.w)))return Number.isInteger(x.v)?String(x.v):String(x.v);return x.w??String(x.v??'')}
 function readSyncTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])return [];const R=XLSX.utils.decode_range(ws['!ref']);const out=[];let day=null,n=0;
   for(let r=R.s.r;r<=R.e.r;r++){const raw=[];for(let c=0;c<12;c++){const x=ws[XLSX.utils.encode_cell({r,c})];raw.push(x?(cellTxt(x)):'')}
-    if(!raw.some(v=>clean(v))){day=null;continue}const e=rowToEntry(raw,'std');if(!e)continue;
+    if(!raw.some(v=>clean(v))){day=null;continue}const e=rowToEntry(raw,'std');if(!e||digits(e.phone).length<9)continue;
     e.show_date=!!clean(raw[0]);if(e.booked_on)day=e.booked_on;else if(day)e.booked_on=day;
     const col=c=>{const x=ws[XLSX.utils.encode_cell({r,c})];return x&&x.s&&x.s.fgColor&&x.s.fgColor.rgb?String(x.s.fgColor.rgb).slice(-6).toUpperCase():'FFFFFF'};
     const cs=[2,3,0].map(col).find(c=>SYNC_COL[c]);e.status=SYNC_COL[cs]||'Active';
