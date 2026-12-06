@@ -229,8 +229,8 @@ function view(){
   const me=S.me;
   const callNav=me.takes_calls?[['leads','My Leads'],['reservations','My Reservations'],['refunds','My Refunds']]:[];
   const navs=me.role==='mentor'?[['mentoring','My Groups'],...callNav]:me.role==='mentor_tl'?[['mentoring','Groups & Mentors'],...callNav]:me.role==='ops'?[['rounds','Rounds']]:me.role==='finance'?[['refunds','Refunds']]:me.role==='agent'?[['leads','My Leads'],['reports','Daily Reports'],['reservations','My Reservations'],['refunds','My Refunds'],['dashboard','My Numbers'],['attendance','My Shifts']]:
-    me.role==='tl'?[['dashboard','Dashboard'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['attendance','Shifts & Deductions']]:
-    [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['requests','Deferrals & Withdrawals'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
+    me.role==='tl'?[['dashboard','Dashboard'],['daily','Daily Summary'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['attendance','Shifts & Deductions']]:
+    [['dashboard','Dashboard'],['daily','Daily Summary'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['requests','Deferrals & Withdrawals'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
   if(me.role!=='admin'&&me.role!=='ops'&&me.role!=='finance'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
   navs.push(['calendar','Calendar']);
   for(let i=navs.length-1;i>=0;i--)if(!viewAllowed(navs[i][0]))navs.splice(i,1);
@@ -244,7 +244,7 @@ function view(){
    <div class="top"><button class="btn sm menu-btn" data-act="menu" aria-label="Menu">☰</button>
     ${showPeriod?`<select class="inp" id="period" data-ch="period" aria-label="Period">${PERIODS.map(([k,t])=>`<option value="${k}" ${S.period===k?'selected':''}>${t}</option>`).join('')}</select>`:''}
     <div class="sp"></div>${S.loading?'<span class="spin" aria-label="Loading"></span>':''}<button class="btn sm" data-act="refresh">Refresh</button></div>
-   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView,refunds:refundsView,calendar:calView,requests:requestsView}[S.view]||dashView)()}</div>
+   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView,refunds:refundsView,calendar:calView,requests:requestsView,daily:dailyView}[S.view]||dashView)()}</div>
   </div></div>`;
 }
 /* ===== reminders: the agent's own follow-ups / call-backs whose time has come ===== */
@@ -280,8 +280,8 @@ function authView(){
   </div></div>`;
 }
 async function loadView(){
-  if(!S.me)return;if(!viewAllowed(S.view))S.view=S.me.role==='agent'?'leads':'dashboard';if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
-  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds,calendar:loadCal,requests:loadRequests}[S.view];if(fn)await fn()}
+  if(!S.me)return;if(!viewAllowed(S.view))S.view=S.me.role==='agent'?'leads':'dashboard';if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';if(S.view==='daily'&&!isMgr())S.view='dashboard';S.loading=true;render();
+  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds,calendar:loadCal,requests:loadRequests,daily:loadDaily}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
 }
@@ -298,6 +298,7 @@ async function loadDash(){
   const fu=await Q(S.sb.from('leads').select('id',{count:'exact',head:true}).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")'));
   S.d.dash={from,to,leads,calls,res,reps,pending:pending.count||0,fu:fu.count||0,
     myNew:S.me.role==='agent'?(await Q(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New'))).count:0};
+  try{S.d.dash.wait=await loadWait()}catch(e){console.warn('wait',e)}
 }
 function dashView(){
   const D=S.d.dash;if(!D)return '<div class="empty"><span class="spin"></span></div>';
@@ -319,7 +320,7 @@ function dashView(){
   }
   const agents=myAgents();const sent=new Set(D.reps.map(r=>r.agent_id));const miss=agents.filter(a=>!sent.has(a.id));
   const rows=agents.map(a=>({a,x:A[a.id]||ag(a.id)})).sort((p,q)=>q.x.res-p.x.res||q.x.calls-p.x.calls);
-  return head+`<div class="kpis">${kpi('Leads in',D.leads.length)}${kpi('Calls',D.calls.length)}${kpi('Reached',reached.size,pct(reached.size,called.size)+' of called')}${kpi('Want WhatsApp details',wp.size)}
+  return head+waitCard(D.wait)+`<div class="kpis">${kpi('Leads in',D.leads.length)}${kpi('Calls',D.calls.length)}${kpi('Reached',reached.size,pct(reached.size,called.size)+' of called')}${kpi('Want WhatsApp details',wp.size)}
    ${kpi('Reservations',D.res.length,'Conversion '+pct(D.res.length,D.leads.length))}${kpi('Revenue',egp(rev),'Avg '+egp(D.res.length?rev/D.res.length:0))}${kpi('New leads not called',D.pending,'',D.pending>0)}${kpi('Follow-ups due',D.fu,'',D.fu>0)}${kpi("Today's reports",(agents.length-miss.length)+' of '+agents.length,miss.length?miss.length+' missing':'All in',miss.length>0)}</div>
   <div class="card" style="padding:0"><div style="padding:16px 16px 4px"><h2>Agent leaderboard</h2></div>
    <div style="overflow-x:auto"><table class="cards"><thead><tr><th>#</th><th>Agent</th><th>Leads</th><th>Calls</th><th>Reached</th><th>WhatsApp</th><th>Reservations</th><th>Revenue</th><th>Conversion</th></tr></thead><tbody>
@@ -337,6 +338,133 @@ function resTrend(byDay,from,to){const n=Math.min(daysBetween(from,to),92);const
   if(!days.some(d=>byDay[d]))return '<div class="empty">No reservations in this period</div>';
   return `<div class="cols">${days.map(d=>`<div title="${fmtDay(d)}: ${byDay[d]||0}" style="height:${(byDay[d]||0)*100/mx}%"></div>`).join('')}</div><div class="cols-x"><span>${fmtDay(days[0])}</span><span>max ${mx} / day</span><span>${fmtDay(days[days.length-1])}</span></div>`}
 
+/* ================= leads nobody has called yet + moving an agent's leads to the others ================= */
+const STALE_H=24;
+const staleISO=()=>new Date(Date.now()-STALE_H*36e5).toISOString();
+const uncalledQ=q=>q.eq('status','New').not('agent_id','is',null).or('calls_count.is.null,calls_count.eq.0');
+const staleQ=q=>uncalledQ(q).lt('assigned_at',staleISO());
+/* never give leads to these people */
+const NO_GIVE=/جيهاد|جهاد|gihad|gehad|jihad/i;
+const giveTargets=from=>{const mine=new Set(myAgents().map(a=>a.id));return Object.values(S.profiles).filter(p=>p.id!==from&&takesCalls(p)&&!NO_GIVE.test(p.name||'')&&(isAdmin()||mine.has(p.id))).sort((a,b)=>a.name.localeCompare(b.name))};
+async function loadWait(){if(!isMgr())return null;const off=Object.values(S.profiles).filter(p=>p.active===false).map(p=>p.id);
+  const [st,un,open]=await Promise.all([all(()=>staleQ(S.sb.from('leads').select('agent_id'))),all(()=>uncalledQ(S.sb.from('leads').select('agent_id'))),
+    off.length?all(()=>S.sb.from('leads').select('agent_id').in('agent_id',off).not('status','in','("Reserved","Not Interested")')):Promise.resolve([])]);
+  return {st,un,open}}
+function waitCard(W){if(!W)return '';const R={};const g=id=>R[id]||(R[id]={st:0,un:0,open:0});W.st.forEach(l=>g(l.agent_id).st++);W.un.forEach(l=>g(l.agent_id).un++);W.open.forEach(l=>g(l.agent_id).open++);
+  const team=S.me.role==='tl'?new Set(myAgents().map(a=>a.id)):null;
+  const rows=Object.entries(R).map(([id,x])=>({id,x,p:S.profiles[id]})).filter(r=>(!team||team.has(r.id))&&(r.x.st||(r.p&&r.p.active===false&&r.x.open))).sort((a,b)=>(b.p&&b.p.active===false)-(a.p&&a.p.active===false)||b.x.st-a.x.st);
+  if(!rows.length)return `<div class="note good" style="margin-bottom:16px">Every lead given to an agent got its first call within ${STALE_H} hours ✓</div>`;
+  const tot=rows.reduce((s,r)=>s+r.x.st,0);
+  return `<div class="card" style="padding:0;margin-bottom:16px"><div style="padding:16px 16px 4px"><h2>⚠️ ${plural(tot,'lead')} waiting more than ${STALE_H} hours for a first call</h2><div class="hint">Given to an agent over ${STALE_H} hours ago and not called even once. Agents who stopped working show with all their open leads. “Move leads…” splits them between the other agents.</div></div>
+   <div style="overflow-x:auto"><table class="cards"><thead><tr><th>Agent</th><th>Waiting ${STALE_H}h+</th><th>Not called yet (all)</th><th>Open leads</th><th></th></tr></thead><tbody>
+   ${rows.map(r=>{const off=r.p&&r.p.active===false;return `<tr><td data-l="Agent"><b class="ar">${esc(r.p?r.p.name:'—')}</b>${off?' <span class="pill red">Stopped working</span>':''}</td><td class="n" data-l="Waiting ${STALE_H}h+"><b>${nf(r.x.st)}</b></td><td class="n" data-l="Not called yet">${nf(r.x.un)}</td><td class="n" data-l="Open leads">${off?nf(r.x.open):'—'}</td><td><button class="btn sm" data-act="give-open" data-id="${r.id}">Move leads…</button></td></tr>`}).join('')}
+   </tbody></table></div></div>`}
+const giveQ=(q,sc,from)=>{q=q.eq('agent_id',from);if(sc==='open')return q.not('status','in','("Reserved","Not Interested")');q=q.eq('status','New').or('calls_count.is.null,calls_count.eq.0');return sc==='stale'?q.lt('assigned_at',staleISO()):q};
+async function giveModal(from){const p=S.profiles[from]||{};const off=p.active===false;toast('Counting the leads…');
+  const ids={};for(const sc of ['stale','new','open'])ids[sc]=(await all(()=>giveQ(S.sb.from('leads').select('id'),sc,from).order('assigned_at'))).map(x=>x.id);
+  const tg=giveTargets(from);const def=off?'open':'stale';S.modal={type:'give',from,ids};
+  const opt=(k,t)=>`<label class="row" style="gap:8px;align-items:flex-start"><input type="radio" name="gv-sc" value="${k}" ${k===def?'checked':''}><span>${t} — <b class="num">${nf(ids[k].length)}</b></span></label>`;
+  openModal(`${mhead('Move leads from <span class="ar">'+esc(p.name||'—')+'</span>')}<div class="mb">
+   ${off?'<div class="note">This agent stopped working, so all their open leads are picked.</div>':''}
+   <div class="field"><label>Which leads</label>${opt('stale',`Waiting more than ${STALE_H} hours for a first call`)}${opt('new','Every lead not called yet')}${opt('open','Every open lead (all except Reserved and Not Interested)')}</div>
+   <div class="field"><label>Give them to</label><div style="display:flex;flex-wrap:wrap;gap:6px 16px">${tg.map(t=>`<label class="row" style="gap:6px"><input type="checkbox" class="gv-to" value="${t.id}" checked><span class="ar">${esc(t.name)}</span></label>`).join('')||'<span class="hint">No other agents</span>'}</div>
+    <div class="hint">Split equally — each lead goes to whoever has the fewest leads not called yet. Each lead keeps its status and history, and shows “moved from” on its timeline.</div></div></div>
+   <div class="mf"><button class="btn pri" data-act="give-go">Move the leads</button><button class="btn" data-act="close">Cancel</button></div>`)}
+async function giveGo(btn){const m=S.modal;if(!m||m.type!=='give')return;const sc=(document.querySelector('input[name=gv-sc]:checked')||{}).value;const to=[...document.querySelectorAll('.gv-to:checked')].map(x=>x.value);
+  if(!to.length){toast('Tick at least one agent');return}const ids=m.ids[sc]||[];if(!ids.length){toast('No leads to move');return}
+  if(!confirm(`Move ${ids.length} leads from ${pname(m.from)} to ${to.length} agent${to.length>1?'s':''}?`))return;btn.disabled=true;
+  const ok=await guard(async()=>{const load=await all(()=>uncalledQ(S.sb.from('leads').select('agent_id')).in('agent_id',to));const n={};to.forEach(t=>n[t]=0);load.forEach(l=>n[l.agent_id]=(n[l.agent_id]||0)+1);
+    const give={};to.forEach(t=>give[t]=[]);ids.forEach(id=>{const t=to.reduce((b,x)=>n[x]<n[b]?x:b,to[0]);give[t].push(id);n[t]++});
+    for(const t of to){const g=give[t];for(let i=0;i<g.length;i+=200){const part=g.slice(i,i+200);
+      await Q(S.sb.from('lead_events').insert(part.map(id=>({lead_id:id,type:'reassigned',by:S.me.id,data:{from:m.from,to:t}}))));
+      await Q(S.sb.from('leads').update({agent_id:t,assigned_at:nowISO()}).in('id',part))}}
+    toast(`Moved ${plural(ids.length,'lead')} ✓ · `+to.filter(t=>give[t].length).map(t=>pname(t)+' '+give[t].length).join(' · '));return true});
+  if(ok){closeModal();loadView()}else btn.disabled=false}
+
+/* ================= daily summary: what each agent did on a day + the Sales Summary text, counted from the rounds ================= */
+const dyS=()=>S.dy||(S.dy={day:today(),edit:false});
+const SUM_TITLES={'Marketing Course':'Main Course Adham','PR Course':'PR','Graphic Empire':'Graphics','Video Editing Course':'Editing'};
+const SUM_ORDER=['Marketing Course','PR Course','Graphic Empire','Video Editing Course'];
+async function loadDaily(){const day=dyS().day;const a=startISO(day),b=endISO(day);
+  const [given,calls,res,ents,rounds,snap,wait]=await Promise.all([
+    all(()=>S.sb.from('leads').select('id,agent_id').gte('assigned_at',a).lt('assigned_at',b).not('agent_id','is',null)),
+    all(()=>S.sb.from('lead_events').select('lead_id,by,status').eq('type','call').gte('at',a).lt('at',b)),
+    all(()=>S.sb.from('reservations').select('agent_id,lead_id').eq('res_date',day).neq('status','Cancelled')),
+    all(()=>S.sb.from('round_entries').select('round_id,status')),
+    Q(S.sb.from('rounds').select('id,name,course,status').order('id')),
+    Q(S.sb.from('settings').select('value').eq('key','summary_snap').maybeSingle()),
+    day===today()?loadWait():Promise.resolve(null)]);
+  const D={day,given,calls,res,ents,rounds,snap:(snap&&snap.value)||{},wait};S.d.daily=D;
+  /* today's numbers are kept, so tomorrow's summary can say "+N from last report" */
+  if(isAdmin()&&day===today()){const out=Object.assign({},D.snap,{[day]:sumCounts(D)});const keep={};Object.keys(out).sort().slice(-60).forEach(k=>keep[k]=out[k]);
+    if(canon(keep)!==canon(D.snap)){try{await Q(S.sb.from('settings').upsert([{key:'summary_snap',value:keep}]))}catch(e){console.warn('summary snap',e)}}D.snap=keep}}
+function sumCounts(D){const c={};D.ents.forEach(e=>{const x=c[e.round_id]||(c[e.round_id]={n:0,post:0});if(e.status==='Deferred out')x.post++;else if(e.status!=='Withdrawn'&&e.status!=='Refunded')x.n++});return c}
+function sumCfg(){const c=setting('summary_cfg',{})||{};return {rows:c.rows||{},titles:Object.assign({},SUM_TITLES,c.titles||{})}}
+function sumRounds(D){const cfg=sumCfg();return D.rounds.map(r=>({r,c:cfg.rows[r.id]||{}})).filter(x=>x.c.on!=null?x.c.on:x.r.status!=='Closed')
+  .sort((a,b)=>((SUM_ORDER.indexOf(a.r.course)+1)||99)-((SUM_ORDER.indexOf(b.r.course)+1)||99)||(a.c.ord??a.r.id)-(b.c.ord??b.r.id))}
+function summaryText(D){const cfg=sumCfg();const cnt=sumCounts(D);const prevDay=Object.keys(D.snap).filter(k=>k<D.day).sort().pop();const prev=prevDay?D.snap[prevDay]:null;
+  const [,m,d]=D.day.split('-');const L=[`Sales Summary ${+d}/${+m}`,'~'];let last=null;
+  sumRounds(D).forEach(({r,c})=>{const k=r.course||'Other';if(k!==last){if(last!==null)L.push('— — — — — — — — — —');L.push(cfg.titles[k]||k);last=k}
+    const x=cnt[r.id]||{n:0,post:0};const p=prev&&prev[r.id];const df=p?x.n-p.n:null;
+    L.push(`${c.label||r.name} : ${x.n}${df!=null?` ( ${df>=0?'+':''}${df} From Last Report )`:''}`);if(x.post&&c.post!==false)L.push(`Postponed : ${x.post}`)});
+  L.push('——————————————');return {text:L.join('\n'),prevDay}}
+function dailyRows(D){const A={};const g=id=>A[id]||(A[id]={given:new Set(),calls:0,leads:new Set(),newCalled:new Set(),old:new Set(),reached:new Set(),st:{},res:new Set()});
+  D.given.forEach(l=>g(l.agent_id).given.add(l.id));
+  D.calls.forEach(e=>{if(!e.by)return;const x=g(e.by);x.calls++;x.leads.add(e.lead_id);(x.given.has(e.lead_id)?x.newCalled:x.old).add(e.lead_id);if(!NO_REACH.includes(e.status))x.reached.add(e.lead_id);x.st[e.status]=(x.st[e.status]||0)+1;if(e.status==='Reserved')x.res.add(e.lead_id)});
+  D.res.forEach(r=>{if(r.agent_id)g(r.agent_id).res.add(r.lead_id||Math.random())});
+  const team=S.me.role==='tl'?new Set(myAgents().map(a=>a.id)):null;
+  return Object.entries(A).filter(([id])=>!team||team.has(id)).map(([id,x])=>({id,p:S.profiles[id],x})).concat(myAgents().filter(a=>!A[a.id]).map(a=>({id:a.id,p:a,x:g(a.id)})))
+    .sort((a,b)=>b.x.calls-a.x.calls||b.x.given.size-a.x.given.size)}
+function agentReportText(D){const rows=dailyRows(D);const [,m,d]=D.day.split('-');
+  return [`تقرير السيلز ${+d}/${+m}`,''].concat(rows.map(({p,x})=>{const nu=x.given.size-x.newCalled.size;
+    return `${p?p.name:'—'}: ${x.given.size} جديد (اتكلم ${x.newCalled.size}${nu?` · لسه ${nu}`:''}) · ${x.calls} مكالمة على ${x.leads.size} عميل (${x.old.size} متابعة) · ${x.st['Possible Lead']||0} مهتم · ${x.st['Send Details WP']||0} تفاصيل واتساب · ${x.res.size} حجز`})).join('\n')}
+function dailyView(){const dy=dyS();const day=dy.day;const D=S.d.daily;
+  const head=`<div class="head"><div><h1>Daily Summary</h1><div class="sub">${fmtDay(day)}${day===today()?' · today, live':''}</div></div><div class="sp"></div>
+   <button class="btn sm" data-act="dy-day" data-d="-1">‹ Day before</button><input class="inp" type="date" data-ch="dy-day" value="${day}" max="${today()}" style="width:auto" aria-label="Day"><button class="btn sm" data-act="dy-day" data-d="1" ${day>=today()?'disabled':''}>Next day ›</button></div>`;
+  if(!D||D.day!==day)return head+'<div class="empty"><span class="spin"></span></div>';
+  const rows=dailyRows(D);const T={given:0,newCalled:0,calls:0,leads:0,old:0,reached:0,wp:0,pos:0,later:0,no:0,res:0};
+  rows.forEach(({x})=>{T.given+=x.given.size;T.newCalled+=x.newCalled.size;T.calls+=x.calls;T.leads+=x.leads.size;T.old+=x.old.size;T.reached+=x.reached.size;T.wp+=x.st['Send Details WP']||0;T.pos+=x.st['Possible Lead']||0;T.later+=x.st['Call Later']||0;T.no+=x.st['Not Interested']||0;T.res+=x.res.size});
+  const sm=summaryText(D);const cfg=sumCfg();
+  return head+`${D.wait?waitCard(D.wait):''}
+  <div class="kpis">${kpi('New leads given',T.given)}${kpi('Called of those',T.newCalled,pct(T.newCalled,T.given),T.given>T.newCalled)}${kpi('Calls',T.calls)}${kpi('Clients called',T.leads,T.old+' were follow-ups')}${kpi('Reached',T.reached,pct(T.reached,T.leads))}${kpi('Interested',T.pos)}${kpi('Reserved',T.res)}</div>
+  <div class="card" style="padding:0"><div class="row" style="padding:16px 16px 4px;justify-content:space-between"><h2 style="margin:0">What each agent did</h2><button class="btn sm" data-act="dy-copy-rep">Copy as text</button></div>
+   <div class="hint" style="padding:0 16px">“Called” counts the new leads given that day that got a call. Follow-ups are clients from earlier days called that day.</div>
+   <div style="overflow-x:auto"><table class="cards"><thead><tr><th>Agent</th><th>New given</th><th>Called</th><th>Not called</th><th>Calls</th><th>Clients</th><th>Follow-ups</th><th>Reached</th><th>WhatsApp</th><th>Interested</th><th>Call later</th><th>Not interested</th><th>Reserved</th></tr></thead><tbody>
+   ${rows.map(({p,x})=>{const nu=x.given.size-x.newCalled.size;return `<tr><td data-l="Agent"><b class="ar">${esc(p?p.name:'—')}</b>${p&&p.active===false?' <span class="pill red">Stopped</span>':''}</td><td class="n" data-l="New given">${x.given.size}</td><td class="n" data-l="Called">${x.newCalled.size}</td><td class="n" data-l="Not called">${nu?`<span class="pill red">${nu}</span>`:'0'}</td><td class="n" data-l="Calls"><b>${x.calls}</b></td><td class="n" data-l="Clients">${x.leads.size}</td><td class="n" data-l="Follow-ups">${x.old.size}</td><td class="n" data-l="Reached">${x.reached.size}</td><td class="n" data-l="WhatsApp">${x.st['Send Details WP']||0}</td><td class="n" data-l="Interested">${x.st['Possible Lead']||0}</td><td class="n" data-l="Call later">${x.st['Call Later']||0}</td><td class="n" data-l="Not interested">${x.st['Not Interested']||0}</td><td class="n" data-l="Reserved">${x.res.size?`<b>${x.res.size}</b>`:0}</td></tr>`}).join('')}
+   <tr><td data-l="Agent"><b>Total</b></td><td class="n" data-l="New given"><b>${T.given}</b></td><td class="n" data-l="Called"><b>${T.newCalled}</b></td><td class="n" data-l="Not called"><b>${T.given-T.newCalled}</b></td><td class="n" data-l="Calls"><b>${T.calls}</b></td><td class="n" data-l="Clients"><b>${T.leads}</b></td><td class="n" data-l="Follow-ups"><b>${T.old}</b></td><td class="n" data-l="Reached"><b>${T.reached}</b></td><td class="n" data-l="WhatsApp"><b>${T.wp}</b></td><td class="n" data-l="Interested"><b>${T.pos}</b></td><td class="n" data-l="Call later"><b>${T.later}</b></td><td class="n" data-l="Not interested"><b>${T.no}</b></td><td class="n" data-l="Reserved"><b>${T.res}</b></td></tr>
+   </tbody></table></div></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Sales Summary</h2><div class="row">${isAdmin()?`<button class="btn sm" data-act="dy-sum-edit">${dy.edit?'Close settings':'Choose what goes in it'}</button>`:''}<button class="btn sm pri" data-act="dy-copy-sum">Copy</button></div></div>
+   <pre dir="ltr" style="white-space:pre-wrap;font-family:inherit;background:var(--bg);padding:12px 14px;border-radius:10px;margin:10px 0;line-height:1.6">${esc(sm.text)}</pre>
+   <div class="hint">Counted live from the rounds: everyone in the round (active, deferred in, later start); withdrawn and deferred-out people are not counted, and “Postponed” is the deferred-out count. “+N” compares with the summary of ${sm.prevDay?fmtDay(sm.prevDay):'the previous day (none saved yet — it starts from today)'}.</div>
+   ${isAdmin()&&dy.edit?`<div class="tbl-wrap" style="margin-top:12px"><table><thead><tr><th>Round</th><th>In the summary</th><th>Name in the summary</th><th>Show postponed</th><th>Order</th></tr></thead><tbody>
+    ${D.rounds.map(r=>{const c=cfg.rows[r.id]||{};const on=c.on!=null?c.on:r.status!=='Closed';return `<tr data-rid="${r.id}"><td><b>${esc(r.name)}</b><span class="s"> ${esc(r.course||'no course')}${r.status==='Closed'?' · closed':''}</span></td><td><input type="checkbox" class="sc-on" ${on?'checked':''} aria-label="In the summary"></td><td><input class="inp sc-label" value="${esc(c.label||'')}" placeholder="${esc(r.name)}"></td><td><input type="checkbox" class="sc-post" ${c.post!==false?'checked':''} aria-label="Show postponed"></td><td><input class="inp num sc-ord" type="number" style="width:70px" value="${c.ord??''}" placeholder="${r.id}"></td></tr>`}).join('')}
+    </tbody></table></div>
+    <div class="row" style="margin-top:8px">${Object.keys(sumCfg().titles).map(k=>`<div class="field"><label>Heading for ${esc(k)}</label><input class="inp sc-title" data-k="${esc(k)}" value="${esc(cfg.titles[k])}"></div>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><button class="btn pri" data-act="dy-cfg-save">Save</button></div>`:''}</div>`}
+async function dailyClick(act,a,id){
+  if(act==='dy-day'){const dy=dyS();const n=addDays(dy.day,+a.dataset.d);if(n>today())return;dy.day=n;loadView();return}
+  if(act==='dy-copy-sum'){copyText(summaryText(S.d.daily).text);return}
+  if(act==='dy-copy-rep'){copyText(agentReportText(S.d.daily));return}
+  if(act==='dy-sum-edit'){dyS().edit=!dyS().edit;render();return}
+  if(act==='dy-cfg-save'){const rows={};document.querySelectorAll('tr[data-rid]').forEach(tr=>{const v=c=>tr.querySelector(c);const o={on:v('.sc-on').checked,post:v('.sc-post').checked};const l=v('.sc-label').value.trim();if(l)o.label=l;const od=v('.sc-ord').value;if(od!=='')o.ord=+od;rows[tr.dataset.rid]=o});
+    const titles={};document.querySelectorAll('.sc-title').forEach(i=>{if(i.value.trim())titles[i.dataset.k]=i.value.trim()});const val={rows,titles};
+    if(await guard(()=>Q(S.sb.from('settings').upsert([{key:'summary_cfg',value:val}])),'Saved ✓')){S.settings.summary_cfg=val;dyS().edit=false;render()}return}
+  if(act==='give-open'){await giveModal(id);return}
+  if(act==='give-go'){await giveGo(a);return}
+  if(act==='gs-off'){const v=a.checked;if(v&&!confirm('Stop reading the Google Sheets? From now on the rounds change only inside the system.')){a.checked=false;return}
+    if(await guard(()=>Q(S.sb.from('settings').upsert([{key:'sheets_off',value:v}])),v?'The system no longer reads the Google Sheets ✓':'Reading the Google Sheets again'))S.settings.sheets_off=v;render();return}}
+/* PR sheets ("Reservations - PR R9"): # | Date | Name | Phone | Agent | Method | Deposit | Full price | Payment type | Location | Email | Status | Comment — the status is a word, not a colour */
+const prStatus=s=>{s=String(s||'').toLowerCase();return /deferred in/.test(s)?'Deferred in':/postpon|moved|defer/.test(s)?'Deferred out':/refund|cancel|withdr/.test(s)?'Withdrawn':/later/.test(s)?'Later start':'Active'};
+function readPrTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])return [];const R=XLSX.utils.decode_range(ws['!ref']);const out=[];let n=0;
+  for(let r=R.s.r;r<=R.e.r;r++){const raw=[];for(let c=0;c<13;c++){const x=ws[XLSX.utils.encode_cell({r,c})];raw.push(x?arDig(cellTxt(x)):'')}
+    const c=i=>clean(raw[i])||null;let ph=digits(raw[3]||'');if(ph.length<9)continue;if(ph.length===10&&/^1/.test(ph))ph='0'+ph;
+    const dep=String(c(6)||'').replace(/[^\d.]/g,''),full=String(c(7)||'').replace(/[^\d.]/g,''),loc=c(9);
+    out.push({ref:c(0),booked_on:c(1),name:c(2),phone:ph,agent:c(4),received_on:c(5),deposit:dep===''?null:+dep,plan:[c(8),full].filter(Boolean).join(' ')||null,location:loc&&!/not decided/i.test(loc)?loc:null,email:c(10),notes:c(12),status:prStatus(c(11)),sort:++n,show_date:null,cell_colors:null})}
+  return out}
+async function syncPr(rid,src,roundName){const wb=await fetchSheetBook(src.url);if(!wb.Sheets[src.tab])return null;const gone=await rqMoved(roundName);const rows=readPrTab(wb,src.tab).filter(e=>!gone.has(digits(e.phone)));
+  const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,layout:'pr'};if(!plan.add.length&&!plan.upd.length)return {add:0,upd:0};
+  await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
+
 /* ================= leads ================= */
 function leadsQuery(sel,opts){
   let qb=S.sb.from('leads').select(sel,opts);const f=S.f;const [from,to]=periodRange();
@@ -344,6 +472,7 @@ function leadsQuery(sel,opts){
   else if(f.tab==='fu')qb=qb.lte('follow_up',today()).not('status','in','("Reserved","Not Interested")');
   else if(f.tab==='later')qb=qb.eq('status','Call Later');
   else if(f.tab==='res')qb=qb.eq('status','Reserved');
+  else if(f.tab==='stale')qb=staleQ(qb);
   if(f.tab==='all'&&!f.q.trim())qb=qb.gte('created_at',startISO(from)).lt('created_at',endISO(to));
   if(f.status)qb=qb.eq('status',f.status);
   if(f.course)qb=qb.eq('course',f.course);
@@ -362,7 +491,9 @@ async function loadLeads(){
   const [r,due]=await Promise.all([Q(qb.range(f.page*PAGE,f.page*PAGE+PAGE-1)),
     /* call-backs whose time has come show on top of the new calls, flagged, until someone calls them */
     f.tab==='new'&&!f.page?loadDue(asAgent()?null:f.agent):Promise.resolve([])]);
-  S.d.leads={rows:r.data,count:r.count,due};
+  let sq=staleQ(S.sb.from('leads').select('id',{count:'exact',head:true}));if(asAgent())sq=sq.eq('agent_id',S.me.id);else if(f.agent&&f.agent!=='none')sq=sq.eq('agent_id',f.agent);
+  let stale=0;try{stale=(await Q(sq)).count||0}catch(e){console.warn('stale',e)}
+  S.d.leads={rows:r.data,count:r.count,due,stale};
 }
 
 /* ---- New client: agents add on themselves, team leaders / admins pick the agent ---- */
@@ -516,10 +647,11 @@ async function offerSave(){const m=S.modal;const num=id=>{const v=$(id).value;re
   if(ok){closeModal();await loadRef();render()}}
 function leadsView(){
   const D=S.d.leads;const f=S.f;const mgr=isMgr();const t=today();
-  const tabs=[['all','All (by period)'],['new','New calls'],['later','⏰ Call later'],['fu','Follow-ups'],['res','Reserved']];
+  const tabs=[['all','All (by period)'],['new','New calls'],['stale',`🕒 No call for ${STALE_H}h+`+(D&&D.stale?` (${D.stale})`:'')],['later','⏰ Call later'],['fu','Follow-ups'],['res','Reserved']];
   const count=D?D.count:0;const pages=Math.max(1,Math.ceil(count/PAGE));
   return `<div class="head"><div><h1>${asAgent()?'My Leads':S.me.role==='tl'?'Team Leads':'All Leads'}</h1><div class="sub">${D?plural(count,'lead'):'Loading…'}</div></div><div class="sp"></div>
    <button class="btn pri" data-act="nc-open">+ New client</button>${mgr?`<button class="btn" data-act="leads-csv">Export CSV</button><a class="btn" href="#import">+ Import leads</a>`:''}</div>
+  ${D&&D.stale&&f.tab!=='stale'?`<div class="note bad row" style="justify-content:space-between"><span><b>${plural(D.stale,'lead')}</b> ${asAgent()?'given to you':'given to agents'} more than ${STALE_H} hours ago ${D.stale===1?'has':'have'} not been called yet.</span><button class="btn sm pri" data-act="tab" data-k="stale">Show them</button></div>`:''}
   <div class="tabs">${tabs.map(([k,t])=>`<button data-act="tab" data-k="${k}" class="${f.tab===k?'on':''}">${t}</button>`).join('')}</div>
   <div class="row"><input class="inp" id="f-q" data-in="q" placeholder="Search by name or number…" value="${esc(f.q)}" style="flex:2;min-width:180px">
    <select class="inp" data-ch="f.status" id="f-st"><option value="">All statuses</option>${STATUSES.map(s=>`<option ${f.status===s.k?'selected':''}>${s.k}</option>`).join('')}</select>
@@ -1645,9 +1777,9 @@ function readGroupTabs(wb,groups,rows){const bars={};const loose={};bars._loose=
 const canon=v=>Array.isArray(v)?'['+v.map(canon).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v??null);
 async function planSync(roundName,rows){const r=await Q(S.sb.from('rounds').select('*').eq('name',roundName).maybeSingle());
   const have=r?await all(()=>S.sb.from('round_entries').select('*').eq('round_id',r.id)):[];
-  const pool={};have.forEach(h=>{const k=digits(h.phone)||('n:'+clean(h.name));(pool[k]=pool[k]||[]).push(h)});Object.values(pool).forEach(a=>a.sort((x,y)=>(x.sort??1e9)-(y.sort??1e9)));
+  const pk1=p=>digits(String(p||'').split(/\s*[\/،,]\s*/)[0]);const pool={};have.forEach(h=>{const k=pk1(h.phone)||('n:'+clean(h.name));(pool[k]=pool[k]||[]).push(h)});Object.values(pool).forEach(a=>a.sort((x,y)=>(x.sort??1e9)-(y.sort??1e9)));
   const add=[],upd=[],same=[];const used=new Set();
-  rows.forEach(e=>{const k=digits(e.phone)||('n:'+clean(e.name));const h=(pool[k]||[]).find(x=>!used.has(x.id));
+  rows.forEach(e=>{const k=pk1(e.phone)||('n:'+clean(e.name));const h=(pool[k]||[]).find(x=>!used.has(x.id));
     if(!h){add.push(e);return}used.add(h.id);if(h.source==='request'){same.push(h);return}const patch={};SYNC_F.forEach(f=>{const a=e[f]??null,b=h[f]??null;const obj=(a&&typeof a==='object')||(b&&typeof b==='object');if(obj?canon(a)!==canon(b):String(a??'')!==String(b??''))patch[f]=a});
     if(patch.location!==undefined)patch.group_id=matchGroup(roundName,e.location);
     Object.keys(patch).length?upd.push({h,patch}):same.push(h)});
@@ -1696,17 +1828,19 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=53;
+const APP_VER=54;
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
   /* an older copy of the app left open in another tab reloads itself instead of syncing with old rules */
   try{const v=await Q(S.sb.from('settings').select('value').eq('key','app_version').maybeSingle());const want=v?+v.value:0;if(want>APP_VER){location.reload();return}if(want<APP_VER)await Q(S.sb.from('settings').upsert([{key:'app_version',value:APP_VER}]))}catch(e){}
   try{const f=await Q(S.sb.from('settings').select('value').eq('key','round_sync').maybeSingle());if(f&&f.value)S.settings.round_sync=f.value}catch(e){}if(!force&&Date.now()-(S._asLast||0)<4*60e3)return;
   try{const n=await applyRequests();if(n&&S.view==='requests'&&!S.modal)loadView()}catch(e){console.warn('requests',e)}
+  /* once everything lives in the system, the Google Sheets are not read any more */
+  if(setting('sheets_off',false)===true)return;
   const m=setting('round_sync',{})||{};if(!Object.keys(m).length)return;S._asBusy=true;let add=0,upd=0,made=[];
   try{delete S._books;const rounds=await Q(S.sb.from('rounds').select('id,name,course,region'));const byId=Object.fromEntries(rounds.map(r=>[r.id,r]));
-    for(const [rid,src] of Object.entries(m)){const r=byId[rid];if(!r||!src||!src.url)continue;try{const x=src.layout==='graphic'?await syncGraphic(rid,src,r.name):await syncOneRound(rid,src,r.name);if(x){add+=x.add;upd+=x.upd}}catch(e){console.warn('round sync',r.name,e)}}
+    for(const [rid,src] of Object.entries(m)){const r=byId[rid];if(!r||!src||!src.url)continue;try{const x=src.layout==='graphic'?await syncGraphic(rid,src,r.name):src.layout==='pr'?await syncPr(rid,src,r.name):await syncOneRound(rid,src,r.name);if(x){add+=x.add;upd+=x.upd}}catch(e){console.warn('round sync',r.name,e)}}
     /* new round tabs ("Round 44") in a sheet we already follow */
-    const urls=[...new Set(Object.values(m).filter(x=>x&&x.layout!=='graphic').map(x=>x&&x.url).filter(Boolean))];
+    const urls=[...new Set(Object.values(m).filter(x=>x&&!x.layout).map(x=>x&&x.url).filter(Boolean))];
     for(const url of urls){try{const wb=await fetchSheetBook(url);const tabs=new Set(Object.values(setting('round_sync',{})).filter(x=>x&&x.url===url).map(x=>x.tab));
       const sib=rounds.find(r=>m[r.id]&&m[r.id].url===url&&r.course);
       for(const t of wb.SheetNames.filter(n=>/^round\s*\d+$/i.test(n.trim())&&!tabs.has(n))){if(rounds.some(r=>locKey(r.name)===locKey(t)&&m[r.id]))continue;
@@ -2353,7 +2487,10 @@ function agentBookXls(){
   XLSX.writeFile(wb,'agent-bookings-'+B.round.name+(B.rng?'_'+(S.ab.from||'start')+'_to_'+(S.ab.to||today()):'').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')+'-'+today()+'.xlsx');toast('Excel file downloaded ✓')}
 function settingsView(){
   const bd=brand();
+  const gsOff=setting('sheets_off',false)===true;
   return `<div class="head"><div><h1>Settings</h1></div></div>
+  <div class="card" style="margin-bottom:16px"><h2>Google Sheets</h2><label class="row" style="gap:8px"><input type="checkbox" data-act="gs-off" ${gsOff?'checked':''}> <b>Stop reading the Google Sheets</b></label>
+   <div class="hint">${gsOff?'The rounds change only inside the system now. The sheets are not read any more.':'While this is off, the system copies changes from the linked round sheets every few minutes. Turn it on the day everything moves to the system: after that the sheets are never read again, and deferrals, withdrawals and transfers come only from the requests page.'}</div></div>
   <div class="card" data-sv><h2>Branding</h2><div class="row" style="align-items:flex-start;gap:18px">
    <div style="background:var(--rail);border-radius:12px;padding:12px;display:flex;align-items:center;gap:10px;min-width:230px"><img id="br-prev" src="${esc(S.brandLogo!=null?(S.brandLogo||DEFAULT_LOGO):logoSrc())}" alt="" style="width:46px;height:46px;object-fit:contain"><div style="color:#fff;display:flex;flex-direction:column"><b id="br-pn" style="font-family:var(--font-display)">${esc(bd.name)}</b><span id="br-ps" style="font-size:12px;opacity:.7">${esc(bd.sub)}</span></div></div>
    <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:10px">
@@ -2445,6 +2582,7 @@ document.addEventListener('change',async e=>{
   else if(k==='auto-hour'){const v=+el.value;if(await guard(()=>Q(S.sb.from('settings').upsert([{key:'auto_dist_hour',value:v}])),'Saved ✓'))S.settings.auto_dist_hour=v;render()}
   else if(k==='auto-cap'){const v=el.value?Math.max(1,+el.value):null;await autoSave(el.dataset.id,{daily_cap:v})}
   else if(k==='rf-date'){S.rf.date=el.value||today();loadView()}
+  else if(k==='dy-day'){const v=el.value&&el.value<=today()?el.value:today();dyS().day=v;loadView()}
   else if(k==='mt-finr'){S.mt.finRound=el.value;render()}
   else if(k==='mt-plan'){if(!el.value)return;const ok=await guard(()=>Q(S.sb.rpc('mentor_set_plan',{p_entry:+el.dataset.id,p_plan:el.value})),el.value==='inst'?'Installments · 3 slots ✓':'Cash · 1 slot ✓');await mtReloadPay()}
   else if(k==='rd-st'){S.rd.st=el.value;render()}
@@ -2475,6 +2613,7 @@ document.addEventListener('click',async e=>{
   if(act==='pw-save'){const pw=$('#pw-new').value;if(pw.length<8){toast('Use at least 8 characters');return}const {error}=await S.sb.auth.updateUser({password:pw});if(error)toast(errMsg(error));else{toast('Password changed ✓');closeModal()}return}
   if(act.startsWith('rd-')||act.startsWith('mr-')){await roundsClick(act,a,id);return}
   if(act.startsWith('mt-')){await mentoringClick(act,a,id);return}
+  if(act.startsWith('dy-')||act.startsWith('give-')||act==='gs-off'){await dailyClick(act,a,id);return}
   // leads
   if(act==='tab'){S.f.tab=a.dataset.k;S.f.page=0;S.sel.clear();loadView()}
   else if(act==='pg'){S.f.page+=+a.dataset.d;loadView();window.scrollTo(0,0)}
