@@ -133,7 +133,7 @@
     $('tg').innerHTML='<option value="">لسه مش محدد</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
   }
   function fillSame(){
-    const t=stu&&targets.find(x=>x.round===stu.round);const g=(t?t.groups:[]).filter(x=>!stu.group||!x.label.startsWith(stu.group));
+    const t=stu&&targets.find(x=>x.round===stu.round);const nz=v=>String(v||'').replace(/[·•\-–،,]/g,' ').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();const cur=nz(stu&&stu.group);const g=(t?t.groups:[]).filter(x=>{if(!cur)return true;const b=nz(x.label);return !(cur===b||cur.startsWith(b+' ')||b.startsWith(cur+' '))});
     $('ng').innerHTML='<option value="">— اختار الجروب —</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
     $('trn').textContent=!stu?'دوّر على الطالب الأول.':!t?'الراوند دي مقفولة.':!g.length?'مافيش مواعيد تانية في الراوند دي.':'الطالب حالياً في: '+(stu.group||'من غير جروب');
   }
