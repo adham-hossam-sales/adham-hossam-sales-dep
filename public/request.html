@@ -33,7 +33,9 @@
   .seg{display:flex;gap:8px}
   .seg button{flex:1;background:#fff;border:2px solid var(--line);color:var(--ink);padding:14px 8px;font-size:16px}
   .seg button.on.defer{border-color:var(--blue);background:#E6F6F9;color:var(--blue)}
+  .seg button.on.transfer{border-color:#7C3AED;background:#F3EEFF;color:#6D28D9}
   .seg button.on.withdraw{border-color:var(--bad);background:#FDECEA;color:var(--bad)}
+  #rmb{margin-top:2px}#rmb button{padding:11px 8px;font-size:15px}#rmb button.on{border-color:var(--brand);background:#FBF5F7;color:var(--brand)}
   .stu{border:2px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;align-items:center}
   .stu.on{border-color:var(--brand);background:#FBF5F7}
   .stu b{display:block}
@@ -50,7 +52,7 @@
 </style>
 </head>
 <body>
-<header><div class="in"><img src="/logo.png" alt="" onerror="this.style.display='none'"><div><h1>طلب تأجيل أو سحب</h1><p>لتيم ليدرز المنتورز · الطلب بيوصل للسيلز ديبارتمنت على طول</p></div></div></header>
+<header><div class="in"><img src="/logo.png" alt="" onerror="this.style.display='none'"><div><h1>طلب تأجيل أو سحب أو تحويل</h1><p>تأجيل · سحب · تحويل جروب · الطلب بيوصل للسيلز ديبارتمنت على طول</p></div></div></header>
 <main>
   <div id="bad" class="card hide"><b>اللينك ده مش شغال.</b><div class="note">اطلب اللينك الصحيح من أسر.</div></div>
 
@@ -75,10 +77,20 @@
 
     <div class="card">
       <div class="step">٣ · الطلب</div>
-      <div class="seg"><button type="button" class="defer" data-k="defer">تأجيل</button><button type="button" class="withdraw" data-k="withdraw">سحب</button></div>
+      <div class="seg"><button type="button" class="defer" data-k="defer">تأجيل</button><button type="button" class="withdraw" data-k="withdraw">سحب</button><button type="button" class="transfer" data-k="transfer">تحويل جروب</button></div>
+      <div id="trf" class="hide">
+        <label for="ng">يتحول لأنهي جروب في نفس الراوند <i>*</i></label><select id="ng"></select>
+        <div class="note" id="trn"></div>
+      </div>
       <div id="dfr" class="hide">
         <label for="tr">يأجل لأنهي راوند <i>*</i></label><select id="tr"></select>
         <label for="tg">المعاد في الراوند الجديدة</label><select id="tg"></select>
+      </div>
+      <div id="wdr" class="hide">
+        <label>الفلوس ترجع على <i>*</i></label>
+        <div class="seg" id="rmb"><button type="button" data-m="فودافون كاش">فودافون كاش</button><button type="button" data-m="انستا باي">انستا باي</button></div>
+        <label for="rn">رقم المحفظة أو انستا باي <i>*</i></label><input id="rn" inputmode="tel" placeholder="01xxxxxxxxx أو name@instapay">
+        <label for="rh">باسم مين <i>*</i></label><input id="rh" placeholder="الاسم زي ما هو على المحفظة أو الحساب">
       </div>
       <label for="rs">السبب <i>*</i></label>
       <select id="rs" required>
@@ -104,7 +116,7 @@
   const $=id=>document.getElementById(id);
   const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const ST={'Active':['A','في الراوند'],'Deferred in':['D','متأجل ليها'],'Deferred out':['D','متأجل منها'],'Withdrawn':['W','ساحب'],'Later start':['D','هيبدأ بعدين'],'Refunded':['W','ريفاند']};
-  let targets=[],stu=null,kind='',found=false;
+  let targets=[],stu=null,kind='',found=false,rmeth='';
   try{$('by').value=localStorage.getItem('rr_by')||''}catch(e){}
   async function init(){
     if(!code){$('bad').classList.remove('hide');return}
@@ -120,9 +132,14 @@
     const t=targets.find(x=>x.round===$('tr').value);const g=t?t.groups:[];
     $('tg').innerHTML='<option value="">لسه مش محدد</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
   }
+  function fillSame(){
+    const t=stu&&targets.find(x=>x.round===stu.round);const g=(t?t.groups:[]).filter(x=>!stu.group||!x.label.startsWith(stu.group));
+    $('ng').innerHTML='<option value="">— اختار الجروب —</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
+    $('trn').textContent=!stu?'دوّر على الطالب الأول.':!t?'الراوند دي مقفولة.':!g.length?'مافيش مواعيد تانية في الراوند دي.':'الطالب حالياً في: '+(stu.group||'من غير جروب');
+  }
   function check(){
     let ok=$('by').value.trim()&&kind&&$('rs').value&&(stu||(found===false&&$('mn').value.trim()&&$('ph').value.replace(/\D/g,'').length>=10));
-    if(kind==='defer'&&!$('tr').value)ok=false;$('go').disabled=!ok;
+    if(kind==='defer'&&!$('tr').value)ok=false;if(kind==='transfer'&&(!stu||!$('ng').value))ok=false;if(kind==='withdraw'&&(!rmeth||$('rn').value.trim().length<4||!$('rh').value.trim()))ok=false;$('go').disabled=!ok;
   }
   async function find(){
     const ph=$('ph').value;$('err').textContent='';stu=null;$('res').innerHTML='<div class="note">بيدوّر…</div>';$('manual').classList.add('hide');
@@ -131,29 +148,32 @@
     const rows=data||[];found=rows.length>0;
     if(!rows.length){$('res').innerHTML='';$('manual').classList.remove('hide');fillTargets();check();return}
     $('res').innerHTML=rows.map((r,i)=>{const s=ST[r.status]||['',r.status];return `<div class="stu" data-i="${i}"><div><b>${esc(r.name||'—')}</b><small>${esc(r.round)}${r.group?' · '+esc(r.group):''}</small></div><span class="tag ${s[0]}">${esc(s[1])}</span></div>`}).join('')+(rows.length>1?'<div class="note">اختار الصف الصح.</div>':'');
-    const pick=i=>{stu=rows[i];[...document.querySelectorAll('.stu')].forEach((e,j)=>e.classList.toggle('on',j===i));fillTargets();check()};
+    const pick=i=>{stu=rows[i];[...document.querySelectorAll('.stu')].forEach((e,j)=>e.classList.toggle('on',j===i));fillTargets();fillSame();check()};
     document.querySelectorAll('.stu').forEach(e=>e.onclick=()=>pick(+e.dataset.i));
     const act=rows.findIndex(r=>r.status==='Active'||r.status==='Deferred in');pick(act>=0?act:0);
   }
   $('find').onclick=find;
   $('ph').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();find()}});
   $('ph').addEventListener('input',()=>{stu=null;found=null;$('res').innerHTML='';$('manual').classList.add('hide');check()});
-  document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;document.querySelectorAll('.seg button').forEach(x=>x.classList.toggle('on',x===b));$('dfr').classList.toggle('hide',kind!=='defer');if(kind==='defer')fillTargets();check()});
+  document.querySelectorAll('.seg button[data-k]').forEach(b=>b.onclick=()=>{kind=b.dataset.k;document.querySelectorAll('.seg button[data-k]').forEach(x=>x.classList.toggle('on',x===b));$('dfr').classList.toggle('hide',kind!=='defer');$('wdr').classList.toggle('hide',kind!=='withdraw');$('trf').classList.toggle('hide',kind!=='transfer');if(kind==='defer')fillTargets();if(kind==='transfer')fillSame();check()});
+  document.querySelectorAll('#rmb button').forEach(b=>b.onclick=()=>{rmeth=b.dataset.m;document.querySelectorAll('#rmb button').forEach(x=>x.classList.toggle('on',x===b));check()});
   $('tr').onchange=()=>{fillGroups();check()};
-  ['by','rs','mn','tg'].forEach(id=>$(id).addEventListener('input',check));$('rs').onchange=check;
+  $('ng').onchange=check;
+  ['by','rs','mn','tg','rn','rh'].forEach(id=>$(id).addEventListener('input',check));$('rs').onchange=check;
   $('f').onsubmit=async e=>{
     e.preventDefault();$('go').disabled=true;$('err').textContent='';
     const tg=$('tg');const p={kind,phone:$('ph').value.trim(),student_name:stu?stu.name:$('mn').value.trim(),entry_id:stu?stu.entry_id:'',
       from_round:stu?stu.round:$('mr').value.trim(),from_group:stu?(stu.group||''):$('mg').value.trim(),
-      to_round:kind==='defer'?$('tr').value:'',to_group_id:kind==='defer'?tg.value:'',to_group:kind==='defer'&&tg.value?tg.options[tg.selectedIndex].text:'',
-      reason:$('rs').value,session_reached:$('ss').value.trim(),sent_by:$('by').value.trim(),notes:$('nt').value.trim()};
+      to_round:kind==='defer'?$('tr').value:kind==='transfer'?stu.round:'',to_group_id:kind==='defer'?tg.value:kind==='transfer'?$('ng').value:'',to_group:kind==='defer'&&tg.value?tg.options[tg.selectedIndex].text:kind==='transfer'?$('ng').options[$('ng').selectedIndex].text:'',
+      reason:$('rs').value,session_reached:$('ss').value.trim(),sent_by:$('by').value.trim(),notes:$('nt').value.trim(),
+      refund_method:kind==='withdraw'?rmeth:'',refund_number:kind==='withdraw'?$('rn').value.trim():'',refund_name:kind==='withdraw'?$('rh').value.trim():''};
     const {error}=await sb.rpc('rr_submit',{p_code:code,p});
     if(error){$('err').textContent='الطلب ماتبعتش، جرّب تاني.';$('go').disabled=false;return}
     try{localStorage.setItem('rr_by',p.sent_by)}catch(e){}
-    $('sum').innerHTML=`<b>${kind==='defer'?'تأجيل':'سحب'}</b> · ${esc(p.student_name)}<br>${esc(p.from_round||'')}${p.from_group?' · '+esc(p.from_group):''}${kind==='defer'?'<br>إلى: '+esc(p.to_round)+(p.to_group?' · '+esc(p.to_group):' · المعاد لسه مش محدد'):''}<br>السبب: ${esc(p.reason)}`;
+    $('sum').innerHTML=`<b>${kind==='defer'?'تأجيل':kind==='transfer'?'تحويل جروب':'سحب'}</b> · ${esc(p.student_name)}<br>${esc(p.from_round||'')}${p.from_group?' · '+esc(p.from_group):''}${kind==='transfer'?'<br>الجروب الجديد: '+esc(p.to_group):''}${kind==='defer'?'<br>إلى: '+esc(p.to_round)+(p.to_group?' · '+esc(p.to_group):' · المعاد لسه مش محدد'):''}${kind==='withdraw'?'<br>الفلوس ترجع على: '+esc(p.refund_method)+' · '+esc(p.refund_number)+' · باسم '+esc(p.refund_name):''}<br>السبب: ${esc(p.reason)}`;
     $('f').classList.add('hide');$('ok').classList.remove('hide');window.scrollTo(0,0);
   };
-  $('again').onclick=()=>{const by=$('by').value;$('f').reset();$('by').value=by;stu=null;kind='';found=null;$('res').innerHTML='';$('manual').classList.add('hide');$('dfr').classList.add('hide');document.querySelectorAll('.seg button').forEach(x=>x.classList.remove('on'));$('ok').classList.add('hide');$('f').classList.remove('hide');check()};
+  $('again').onclick=()=>{const by=$('by').value;$('f').reset();$('by').value=by;stu=null;kind='';rmeth='';found=null;$('res').innerHTML='';$('manual').classList.add('hide');$('dfr').classList.add('hide');$('wdr').classList.add('hide');$('trf').classList.add('hide');document.querySelectorAll('.seg button').forEach(x=>x.classList.remove('on'));$('ok').classList.add('hide');$('f').classList.remove('hide');check()};
   init();
 })();
 </script>
