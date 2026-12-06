@@ -382,32 +382,14 @@ async function giveGo(btn){const m=S.modal;if(!m||m.type!=='give')return;const s
   if(ok){closeModal();loadView()}else btn.disabled=false}
 
 /* ================= daily summary: what each agent did on a day + the Sales Summary text, counted from the rounds ================= */
-const dyS=()=>S.dy||(S.dy={day:today(),edit:false});
-const SUM_TITLES={'Marketing Course':'Main Course Adham','PR Course':'PR','Graphic Empire':'Graphics','Video Editing Course':'Editing'};
-const SUM_ORDER=['Marketing Course','PR Course','Graphic Empire','Video Editing Course'];
+const dyS=()=>S.dy||(S.dy={day:today()});
 async function loadDaily(){const day=dyS().day;const a=startISO(day),b=endISO(day);
-  const [given,calls,res,ents,rounds,snap,wait]=await Promise.all([
+  const [given,calls,res,wait]=await Promise.all([
     all(()=>S.sb.from('leads').select('id,agent_id').gte('assigned_at',a).lt('assigned_at',b).not('agent_id','is',null)),
     all(()=>S.sb.from('lead_events').select('lead_id,by,status').eq('type','call').gte('at',a).lt('at',b)),
     all(()=>S.sb.from('reservations').select('agent_id,lead_id').eq('res_date',day).neq('status','Cancelled')),
-    all(()=>S.sb.from('round_entries').select('round_id,status')),
-    Q(S.sb.from('rounds').select('id,name,course,status').order('id')),
-    Q(S.sb.from('settings').select('value').eq('key','summary_snap').maybeSingle()),
     day===today()?loadWait():Promise.resolve(null)]);
-  const D={day,given,calls,res,ents,rounds,snap:(snap&&snap.value)||{},wait};S.d.daily=D;
-  /* today's numbers are kept, so tomorrow's summary can say "+N from last report" */
-  if(isAdmin()&&day===today()){const out=Object.assign({},D.snap,{[day]:sumCounts(D)});const keep={};Object.keys(out).sort().slice(-60).forEach(k=>keep[k]=out[k]);
-    if(canon(keep)!==canon(D.snap)){try{await Q(S.sb.from('settings').upsert([{key:'summary_snap',value:keep}]))}catch(e){console.warn('summary snap',e)}}D.snap=keep}}
-function sumCounts(D){const c={};D.ents.forEach(e=>{const x=c[e.round_id]||(c[e.round_id]={n:0,post:0});if(e.status==='Deferred out')x.post++;else if(e.status!=='Withdrawn'&&e.status!=='Refunded')x.n++});return c}
-function sumCfg(){const c=setting('summary_cfg',{})||{};return {rows:c.rows||{},titles:Object.assign({},SUM_TITLES,c.titles||{})}}
-function sumRounds(D){const cfg=sumCfg();return D.rounds.map(r=>({r,c:cfg.rows[r.id]||{}})).filter(x=>x.c.on!=null?x.c.on:x.r.status!=='Closed')
-  .sort((a,b)=>((SUM_ORDER.indexOf(a.r.course)+1)||99)-((SUM_ORDER.indexOf(b.r.course)+1)||99)||(a.c.ord??a.r.id)-(b.c.ord??b.r.id))}
-function summaryText(D){const cfg=sumCfg();const cnt=sumCounts(D);const prevDay=Object.keys(D.snap).filter(k=>k<D.day).sort().pop();const prev=prevDay?D.snap[prevDay]:null;
-  const [,m,d]=D.day.split('-');const L=[`Sales Summary ${+d}/${+m}`,'~'];let last=null;
-  sumRounds(D).forEach(({r,c})=>{const k=r.course||'Other';if(k!==last){if(last!==null)L.push('— — — — — — — — — —');L.push(cfg.titles[k]||k);last=k}
-    const x=cnt[r.id]||{n:0,post:0};const p=prev&&prev[r.id];const df=p?x.n-p.n:null;
-    L.push(`${c.label||r.name} : ${x.n}${df!=null?` ( ${df>=0?'+':''}${df} From Last Report )`:''}`);if(x.post&&c.post!==false)L.push(`Postponed : ${x.post}`)});
-  L.push('——————————————');return {text:L.join('\n'),prevDay}}
+  S.d.daily={day,given,calls,res,wait}}
 function dailyRows(D){const A={};const g=id=>A[id]||(A[id]={given:new Set(),calls:0,leads:new Set(),newCalled:new Set(),old:new Set(),reached:new Set(),st:{},res:new Set()});
   D.given.forEach(l=>g(l.agent_id).given.add(l.id));
   D.calls.forEach(e=>{if(!e.by)return;const x=g(e.by);x.calls++;x.leads.add(e.lead_id);(x.given.has(e.lead_id)?x.newCalled:x.old).add(e.lead_id);if(!NO_REACH.includes(e.status))x.reached.add(e.lead_id);x.st[e.status]=(x.st[e.status]||0)+1;if(e.status==='Reserved')x.res.add(e.lead_id)});
@@ -424,7 +406,6 @@ function dailyView(){const dy=dyS();const day=dy.day;const D=S.d.daily;
   if(!D||D.day!==day)return head+'<div class="empty"><span class="spin"></span></div>';
   const rows=dailyRows(D);const T={given:0,newCalled:0,calls:0,leads:0,old:0,reached:0,wp:0,pos:0,later:0,no:0,res:0};
   rows.forEach(({x})=>{T.given+=x.given.size;T.newCalled+=x.newCalled.size;T.calls+=x.calls;T.leads+=x.leads.size;T.old+=x.old.size;T.reached+=x.reached.size;T.wp+=x.st['Send Details WP']||0;T.pos+=x.st['Possible Lead']||0;T.later+=x.st['Call Later']||0;T.no+=x.st['Not Interested']||0;T.res+=x.res.size});
-  const sm=summaryText(D);const cfg=sumCfg();
   return head+`${D.wait?waitCard(D.wait):''}
   <div class="kpis">${kpi('New leads given',T.given)}${kpi('Called of those',T.newCalled,pct(T.newCalled,T.given),T.given>T.newCalled)}${kpi('Calls',T.calls)}${kpi('Clients called',T.leads,T.old+' were follow-ups')}${kpi('Reached',T.reached,pct(T.reached,T.leads))}${kpi('Interested',T.pos)}${kpi('Reserved',T.res)}</div>
   <div class="card" style="padding:0"><div class="row" style="padding:16px 16px 4px;justify-content:space-between"><h2 style="margin:0">What each agent did</h2><button class="btn sm" data-act="dy-copy-rep">Copy as text</button></div>
@@ -433,22 +414,10 @@ function dailyView(){const dy=dyS();const day=dy.day;const D=S.d.daily;
    ${rows.map(({p,x})=>{const nu=x.given.size-x.newCalled.size;return `<tr><td data-l="Agent"><b class="ar">${esc(p?p.name:'—')}</b>${p&&p.active===false?' <span class="pill red">Stopped</span>':''}</td><td class="n" data-l="New given">${x.given.size}</td><td class="n" data-l="Called">${x.newCalled.size}</td><td class="n" data-l="Not called">${nu?`<span class="pill red">${nu}</span>`:'0'}</td><td class="n" data-l="Calls"><b>${x.calls}</b></td><td class="n" data-l="Clients">${x.leads.size}</td><td class="n" data-l="Follow-ups">${x.old.size}</td><td class="n" data-l="Reached">${x.reached.size}</td><td class="n" data-l="WhatsApp">${x.st['Send Details WP']||0}</td><td class="n" data-l="Interested">${x.st['Possible Lead']||0}</td><td class="n" data-l="Call later">${x.st['Call Later']||0}</td><td class="n" data-l="Not interested">${x.st['Not Interested']||0}</td><td class="n" data-l="Reserved">${x.res.size?`<b>${x.res.size}</b>`:0}</td></tr>`}).join('')}
    <tr><td data-l="Agent"><b>Total</b></td><td class="n" data-l="New given"><b>${T.given}</b></td><td class="n" data-l="Called"><b>${T.newCalled}</b></td><td class="n" data-l="Not called"><b>${T.given-T.newCalled}</b></td><td class="n" data-l="Calls"><b>${T.calls}</b></td><td class="n" data-l="Clients"><b>${T.leads}</b></td><td class="n" data-l="Follow-ups"><b>${T.old}</b></td><td class="n" data-l="Reached"><b>${T.reached}</b></td><td class="n" data-l="WhatsApp"><b>${T.wp}</b></td><td class="n" data-l="Interested"><b>${T.pos}</b></td><td class="n" data-l="Call later"><b>${T.later}</b></td><td class="n" data-l="Not interested"><b>${T.no}</b></td><td class="n" data-l="Reserved"><b>${T.res}</b></td></tr>
    </tbody></table></div></div>
-  <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Sales Summary</h2><div class="row">${isAdmin()?`<button class="btn sm" data-act="dy-sum-edit">${dy.edit?'Close settings':'Choose what goes in it'}</button>`:''}<button class="btn sm pri" data-act="dy-copy-sum">Copy</button></div></div>
-   <pre dir="ltr" style="white-space:pre-wrap;font-family:inherit;background:var(--bg);padding:12px 14px;border-radius:10px;margin:10px 0;line-height:1.6">${esc(sm.text)}</pre>
-   <div class="hint">Counted live from the rounds: everyone in the round (active, deferred in, later start); withdrawn and deferred-out people are not counted, and “Postponed” is the deferred-out count. “+N” compares with the summary of ${sm.prevDay?fmtDay(sm.prevDay):'the previous day (none saved yet — it starts from today)'}.</div>
-   ${isAdmin()&&dy.edit?`<div class="tbl-wrap" style="margin-top:12px"><table><thead><tr><th>Round</th><th>In the summary</th><th>Name in the summary</th><th>Show postponed</th><th>Order</th></tr></thead><tbody>
-    ${D.rounds.map(r=>{const c=cfg.rows[r.id]||{};const on=c.on!=null?c.on:r.status!=='Closed';return `<tr data-rid="${r.id}"><td><b>${esc(r.name)}</b><span class="s"> ${esc(r.course||'no course')}${r.status==='Closed'?' · closed':''}</span></td><td><input type="checkbox" class="sc-on" ${on?'checked':''} aria-label="In the summary"></td><td><input class="inp sc-label" value="${esc(c.label||'')}" placeholder="${esc(r.name)}"></td><td><input type="checkbox" class="sc-post" ${c.post!==false?'checked':''} aria-label="Show postponed"></td><td><input class="inp num sc-ord" type="number" style="width:70px" value="${c.ord??''}" placeholder="${r.id}"></td></tr>`}).join('')}
-    </tbody></table></div>
-    <div class="row" style="margin-top:8px">${Object.keys(sumCfg().titles).map(k=>`<div class="field"><label>Heading for ${esc(k)}</label><input class="inp sc-title" data-k="${esc(k)}" value="${esc(cfg.titles[k])}"></div>`).join('')}</div>
-    <div class="row" style="margin-top:8px"><button class="btn pri" data-act="dy-cfg-save">Save</button></div>`:''}</div>`}
+`}
 async function dailyClick(act,a,id){
   if(act==='dy-day'){const dy=dyS();const n=addDays(dy.day,+a.dataset.d);if(n>today())return;dy.day=n;loadView();return}
-  if(act==='dy-copy-sum'){copyText(summaryText(S.d.daily).text);return}
   if(act==='dy-copy-rep'){copyText(agentReportText(S.d.daily));return}
-  if(act==='dy-sum-edit'){dyS().edit=!dyS().edit;render();return}
-  if(act==='dy-cfg-save'){const rows={};document.querySelectorAll('tr[data-rid]').forEach(tr=>{const v=c=>tr.querySelector(c);const o={on:v('.sc-on').checked,post:v('.sc-post').checked};const l=v('.sc-label').value.trim();if(l)o.label=l;const od=v('.sc-ord').value;if(od!=='')o.ord=+od;rows[tr.dataset.rid]=o});
-    const titles={};document.querySelectorAll('.sc-title').forEach(i=>{if(i.value.trim())titles[i.dataset.k]=i.value.trim()});const val={rows,titles};
-    if(await guard(()=>Q(S.sb.from('settings').upsert([{key:'summary_cfg',value:val}])),'Saved ✓')){S.settings.summary_cfg=val;dyS().edit=false;render()}return}
   if(act==='give-open'){await giveModal(id);return}
   if(act==='give-go'){await giveGo(a);return}
   if(act==='gs-off'){const v=a.checked;if(v&&!confirm('Stop reading the Google Sheets? From now on the rounds change only inside the system.')){a.checked=false;return}
@@ -1828,7 +1797,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=54;
+const APP_VER=55;
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
   /* an older copy of the app left open in another tab reloads itself instead of syncing with old rules */
   try{const v=await Q(S.sb.from('settings').select('value').eq('key','app_version').maybeSingle());const want=v?+v.value:0;if(want>APP_VER){location.reload();return}if(want<APP_VER)await Q(S.sb.from('settings').upsert([{key:'app_version',value:APP_VER}]))}catch(e){}
