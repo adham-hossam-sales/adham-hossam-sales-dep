@@ -211,7 +211,7 @@ async function doSetup(){
 async function logout(){if(S.modal?.type==='forcepw')closeModal();await S.sb.auth.signOut();S.me=null;S.rem=null;S.session=null;S.d={};location.hash='';await checkAdmin();render()}
 
 /* ================= admin-only pages & import/export ================= */
-const ADMIN_VIEWS=['import','refunds','calendar','attendance','interns'];
+const ADMIN_VIEWS=['import','refunds','calendar','attendance','interns','requests'];
 const ADMIN_ACTS=['rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
 const ADMIN_SEL=ADMIN_ACTS.map(a=>`[data-act="${a}"]`).concat(['a[href="#import"]']).join(',');
 function viewAllowed(v){return isAdmin()||!ADMIN_VIEWS.includes(v)||(v==='refunds'&&S.me&&S.me.role==='finance')}
@@ -230,7 +230,7 @@ function view(){
   const callNav=me.takes_calls?[['leads','My Leads'],['reservations','My Reservations'],['refunds','My Refunds']]:[];
   const navs=me.role==='mentor'?[['mentoring','My Groups'],...callNav]:me.role==='mentor_tl'?[['mentoring','Groups & Mentors'],...callNav]:me.role==='ops'?[['rounds','Rounds']]:me.role==='finance'?[['refunds','Refunds']]:me.role==='agent'?[['leads','My Leads'],['reports','Daily Reports'],['reservations','My Reservations'],['refunds','My Refunds'],['dashboard','My Numbers'],['attendance','My Shifts']]:
     me.role==='tl'?[['dashboard','Dashboard'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['attendance','Shifts & Deductions']]:
-    [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
+    [['dashboard','Dashboard'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['requests','Deferrals & Withdrawals'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
   if(me.role!=='admin'&&me.role!=='ops'&&me.role!=='finance'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
   navs.push(['calendar','Calendar']);
   for(let i=navs.length-1;i>=0;i--)if(!viewAllowed(navs[i][0]))navs.splice(i,1);
@@ -238,13 +238,13 @@ function view(){
   const showPeriod=['dashboard','leads','reservations','insights'].includes(S.view)||(S.view==='reports'&&S.rf.tab==='sum');
   return `<div class="app">
   <aside class="rail" id="rail"><div class="brand"><img src="${esc(logoSrc())}" alt=""><div><b>${esc(brand().name)}</b><span>${esc(brand().sub)}</span></div></div>
-   <nav class="nav">${navs.map(([k,t])=>`<a href="#${k}" class="${S.view===k?'on':''}">${t}${k==='leads'&&S.rem&&S.rem.n?` <span class="nbadge" title="Call-backs / follow-ups due now">${S.rem.n}</span>`:''}</a>`).join('')}</nav>
+   <nav class="nav">${navs.map(([k,t])=>`<a href="#${k}" class="${S.view===k?'on':''}">${t}${k==='leads'&&S.rem&&S.rem.n?` <span class="nbadge" title="Call-backs / follow-ups due now">${S.rem.n}</span>`:''}${k==='requests'&&S._rqReview?` <span class="nbadge" title="Requests that need your check">${S._rqReview}</span>`:''}</a>`).join('')}</nav>
    <div class="me"><div><b class="ar">${esc(me.name)}</b>${ROLES[me.role]}</div><button data-act="pw-mine">Change my password</button><button data-act="logout">Sign out</button></div></aside>
   <div class="main">
    <div class="top"><button class="btn sm menu-btn" data-act="menu" aria-label="Menu">☰</button>
     ${showPeriod?`<select class="inp" id="period" data-ch="period" aria-label="Period">${PERIODS.map(([k,t])=>`<option value="${k}" ${S.period===k?'selected':''}>${t}</option>`).join('')}</select>`:''}
     <div class="sp"></div>${S.loading?'<span class="spin" aria-label="Loading"></span>':''}<button class="btn sm" data-act="refresh">Refresh</button></div>
-   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView,refunds:refundsView,calendar:calView}[S.view]||dashView)()}</div>
+   <div class="page">${({dashboard:dashView,leads:leadsView,import:importView,reservations:resView,reports:reportsView,interns:internsView,attendance:attView,team:teamView,config:settingsView,rounds:roundsView,insights:insightsView,mentoring:mentoringView,refunds:refundsView,calendar:calView,requests:requestsView}[S.view]||dashView)()}</div>
   </div></div>`;
 }
 /* ===== reminders: the agent's own follow-ups / call-backs whose time has come ===== */
@@ -281,7 +281,7 @@ function authView(){
 }
 async function loadView(){
   if(!S.me)return;if(!viewAllowed(S.view))S.view=S.me.role==='agent'?'leads':'dashboard';if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';S.loading=true;render();
-  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds,calendar:loadCal}[S.view];if(fn)await fn()}
+  try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds,calendar:loadCal,requests:loadRequests}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
 }
@@ -703,6 +703,66 @@ async function dayXlsx(day,btn){
     {'':'Refunds (any step today)',' ':rfRows.length},{'':'Refunds paid today (EGP)',' ':refunds.filter(q=>/Paid/.test(what(q))).reduce((t,q)=>t+(+q.amount||0),0)}];
   const ws=XLSX.utils.json_to_sheet(sum);ws['!cols']=[{wch:28},{wch:16}];XLSX.utils.book_append_sheet(wb,ws,'Summary');
   XLSX.writeFile(wb,`sales-day-${day}.xlsx`);return {res:resRows.length,rf:rfRows.length}}
+/* ================= deferral / withdrawal / group-change requests (sent from the mentors' link) ================= */
+const RQ_K={defer:['Deferral','blue'],withdraw:['Withdrawal','red'],transfer:['Group change','accent']};
+const RQ_S={pending:['Waiting','amber'],applied:['Done','green'],review:['Needs your check','red'],rejected:['Rejected','']};
+const RQ_TABS=[['all','All',()=>true],['review','Needs your check',q=>q.status==='review'||q.status==='pending'],['defer','Deferrals',q=>q.kind==='defer'],['withdraw','Withdrawals',q=>q.kind==='withdraw'],['transfer','Group changes',q=>q.kind==='transfer']];
+async function rqMoved(rn){try{const L=await Q(S.sb.from('round_requests').select('phone').eq('status','applied').eq('kind','defer').eq('from_round',rn));return new Set(L.map(x=>digits(x.phone)))}catch(e){return new Set()}}
+async function rqEntry(q){if(q.entry_id){const e=await Q(S.sb.from('round_entries').select('*').eq('id',q.entry_id).maybeSingle());if(e)return {e}}
+  const d=digits(q.phone);if(d.length<9)return {why:'The phone number is not complete'};const es=await Q(S.sb.from('round_entries').select('*').ilike('phone','%'+d+'%'));
+  if(!es.length)return {why:'No student with this phone in any round'};if(es.length>1)return {why:'This phone is in '+es.length+' rounds — pick the right one'};return {e:es[0]}}
+async function applyOneRequest(q){const {e,why}=await rqEntry(q);if(!e)return {review:why};
+  const r=await Q(S.sb.from('rounds').select('id,name').eq('id',e.round_id).single());const now=new Date().toISOString();const note=t=>[e.notes,t].filter(Boolean).join(' / ');
+  const grp=async id=>id?await Q(S.sb.from('groups').select('*').eq('id',id).maybeSingle()):null;const gl=g=>[g.location,g.schedule].filter(Boolean).join(' ');
+  if(q.kind==='withdraw'){await Q(S.sb.from('round_entries').update({status:'Withdrawn',source:'request',status_set_at:now,status_set_by:S.me.id,
+      notes:note('سحب'+(q.reason?': '+q.reason:'')+(q.refund_method?' · الفلوس ترجع على '+q.refund_method+' '+(q.refund_number||'')+' باسم '+(q.refund_name||''):''))}).eq('id',e.id));
+    return 'Marked Withdrawn in '+r.name}
+  if(q.kind==='transfer'){const g=await grp(q.to_group_id);if(!g)return {review:'The new group no longer exists'};
+    await Q(S.sb.from('round_entries').update({group_id:g.id,location:gl(g),source:'request',notes:note('اتحول من '+(e.location||'—')+' لـ '+gl(g))}).eq('id',e.id));
+    return 'Moved to '+gl(g)+' in '+r.name}
+  if(!q.to_round)return {review:'No round to defer to'};const t=await ensureRound(q.to_round,'Cairo');if(t.id===e.round_id)return {review:'The student is already in '+t.name};
+  const g=await grp(q.to_group_id);const mx=((await Q(S.sb.from('round_entries').select('sort').eq('round_id',t.id).order('sort',{ascending:false}).limit(1)))[0]||{}).sort||0;
+  await Q(S.sb.from('round_entries').update({round_id:t.id,status:'Deferred in',group_id:g?g.id:null,location:g?gl(g):null,sort:mx+1,source:'request',status_set_at:now,status_set_by:S.me.id,
+    notes:note('تأجيل من '+r.name+(e.location?' ('+e.location+')':'')+(q.reason?' · '+q.reason:''))}).eq('id',e.id));
+  return 'Moved from '+r.name+' to '+t.name+(g?' · '+gl(g):' · no group yet')}
+async function applyRequests(){if(!S.me||!isAdmin()||S._rqBusy)return 0;S._rqBusy=true;let n=0;
+  try{const L=await Q(S.sb.from('round_requests').select('*').eq('status','pending').order('created_at'));
+    for(const q of L){let st='applied',res;try{res=await applyOneRequest(q);if(res&&res.review){st='review';res=res.review}}catch(err){st='review';res=errMsg(err)}
+      await Q(S.sb.from('round_requests').update({status:st,result:res,handled_at:new Date().toISOString(),handled_by:S.me.id}).eq('id',q.id));n++}
+    const c=await S.sb.from('round_requests').select('id',{count:'exact',head:true}).eq('status','review');const was=S._rqReview;S._rqReview=c.count||0;if(was!==S._rqReview&&!S.modal)render()}
+  finally{S._rqBusy=false}return n}
+async function loadRequests(){S.rq=S.rq||{tab:'all'};await applyRequests();
+  S.d.rq=await Q(S.sb.from('round_requests').select('*').order('created_at',{ascending:false}).limit(500))||[];
+  const ids=[...new Set(S.d.rq.map(q=>q.entry_id).filter(Boolean))];S.d.rqE={};
+  if(ids.length)(await Q(S.sb.from('round_entries').select('id,deposit,plan,received_on,agent').in('id',ids))).forEach(e=>S.d.rqE[e.id]=e);
+  const c=await Q(S.sb.from('settings').select('value').eq('key','request_code').maybeSingle());S.d.rqCode=c?c.value:null}
+function requestsView(){const L=S.d.rq;const link=S.d.rqCode?location.origin+'/request.html?k='+S.d.rqCode:'';
+  const head=`<div class="head"><div><h1>Deferrals & Withdrawals</h1><div class="sub">Requests the mentors' team leaders send from their link. The system applies them to the rounds by itself: deferrals move the student, withdrawals turn red, group changes move them to the new time. Anything it cannot match waits here for you.</div></div><div class="sp"></div>${link?`<button class="btn" data-act="rq-copy" data-link="${esc(link)}">Copy the mentors' link</button>`:''}</div>`;
+  if(!L)return head+'<div class="card"><span class="spin"></span></div>';
+  const m0=today().slice(0,7);const tm=L.filter(q=>(q.created_at||'').slice(0,7)===m0);
+  const kp=`<div class="kpis">${kpi('Deferrals this month',tm.filter(q=>q.kind==='defer').length,'')}${kpi('Withdrawals this month',tm.filter(q=>q.kind==='withdraw').length,'')}${kpi('Group changes this month',tm.filter(q=>q.kind==='transfer').length,'')}${kpi('Need your check',L.filter(q=>q.status==='review'||q.status==='pending').length,'',L.some(q=>q.status==='review'))}</div>`;
+  const tabs=`<div class="tabs">${RQ_TABS.map(([k,t,f])=>`<button data-act="rq-tab" data-k="${k}" class="${S.rq.tab===k?'on':''}">${t} · ${L.filter(f).length}</button>`).join('')}</div>`;
+  const rows=L.filter((RQ_TABS.find(t=>t[0]===S.rq.tab)||RQ_TABS[0])[2]);
+  const paid=q=>{const e=S.d.rqE[q.entry_id];if(!e)return '—';return `${e.deposit!=null?egp(e.deposit):'—'}<span class="s">${esc(e.plan||'')}</span>`};
+  const act=q=>q.status==='review'?`<button class="btn sm pri" data-act="rq-retry" data-id="${q.id}">Try again</button> <button class="btn sm ghost" data-act="rq-reject" data-id="${q.id}">Reject</button>`:q.status==='rejected'?`<button class="btn sm ghost" data-act="rq-retry" data-id="${q.id}">Apply</button>`:'';
+  const tbl=`<div class="tbl-wrap"><table class="cards"><thead><tr><th>Sent</th><th>By</th><th>Type</th><th>Student</th><th>From</th><th>To</th><th>Paid</th><th>Money back to</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>
+   ${rows.map(q=>`<tr><td data-l="Sent">${fmtWhen(q.created_at)}</td><td data-l="By" class="ar" dir="auto">${esc(q.sent_by||'')}</td>
+    <td data-l="Type"><span class="pill ${RQ_K[q.kind][1]}">${RQ_K[q.kind][0]}</span></td>
+    <td data-l="Student" class="ar" dir="auto">${esc(q.student_name||'—')}<span class="s num">${esc(q.phone||'')}</span></td>
+    <td data-l="From">${esc(q.from_round||'—')}<span class="s ar" dir="auto">${esc(q.from_group||'')}</span></td>
+    <td data-l="To">${q.kind==='withdraw'?'—':esc(q.to_round||'—')}<span class="s ar" dir="auto">${esc(q.to_group||(q.kind==='defer'?'no group yet':''))}</span></td>
+    <td data-l="Paid" class="n">${paid(q)}</td>
+    <td data-l="Money back to">${q.kind==='withdraw'?`${esc(q.refund_method||'')}<span class="s num">${esc(q.refund_number||'')}</span><span class="s ar" dir="auto">${esc(q.refund_name||'')}</span>`:'—'}</td>
+    <td data-l="Reason" class="ar" dir="auto">${esc(q.reason||'')}${q.session_reached?`<span class="s">Reached: ${esc(q.session_reached)}</span>`:''}${q.notes?`<span class="s">${esc(q.notes)}</span>`:''}</td>
+    <td data-l="Status"><span class="pill ${RQ_S[q.status][1]}">${RQ_S[q.status][0]}</span><span class="s">${esc(q.result||'')}</span></td><td>${act(q)}</td></tr>`).join('')||`<tr><td colspan="11" class="empty">No requests yet. Send the link to the mentors' team leaders.</td></tr>`}
+  </tbody></table></div>`;
+  return head+kp+tabs+tbl}
+async function rqAct(act,a,id){
+  if(act==='rq-tab'){S.rq.tab=a.dataset.k;render();return}
+  if(act==='rq-copy'){try{await navigator.clipboard.writeText(a.dataset.link);toast('Link copied — send it to the mentors\' team leaders')}catch(e){prompt('Copy the link',a.dataset.link)}return}
+  if(act==='rq-retry'){await guard(()=>Q(S.sb.from('round_requests').update({status:'pending',result:null}).eq('id',id)),'Trying again…');loadView();return}
+  if(act==='rq-reject'){if(!confirm('Reject this request? Nothing changes in the rounds.'))return;await guard(()=>Q(S.sb.from('round_requests').update({status:'rejected',handled_at:new Date().toISOString(),handled_by:S.me.id}).eq('id',id)),'Rejected');loadView();return}
+}
 /* ================= refunds: request -> review -> finance pays ================= */
 const RR_ST={Requested:{t:'Waiting review',c:'amber'},Approved:{t:'Approved · waiting transfer',c:'accent'},Paid:{t:'Paid',c:'green'},Rejected:{t:'Rejected',c:'red'},Deferred:{t:'Deferred instead',c:'blue'},Cancelled:{t:'Withdrawn',c:''}};
 const RR_KIND={overpaid:'Paid more than the price',cancelled:'Cancelled the booking',other:'Other'};
@@ -1588,7 +1648,7 @@ async function planSync(roundName,rows){const r=await Q(S.sb.from('rounds').sele
   const pool={};have.forEach(h=>{const k=digits(h.phone)||('n:'+clean(h.name));(pool[k]=pool[k]||[]).push(h)});Object.values(pool).forEach(a=>a.sort((x,y)=>(x.sort??1e9)-(y.sort??1e9)));
   const add=[],upd=[],same=[];const used=new Set();
   rows.forEach(e=>{const k=digits(e.phone)||('n:'+clean(e.name));const h=(pool[k]||[]).find(x=>!used.has(x.id));
-    if(!h){add.push(e);return}used.add(h.id);const patch={};SYNC_F.forEach(f=>{const a=e[f]??null,b=h[f]??null;const obj=(a&&typeof a==='object')||(b&&typeof b==='object');if(obj?canon(a)!==canon(b):String(a??'')!==String(b??''))patch[f]=a});
+    if(!h){add.push(e);return}used.add(h.id);if(h.source==='request'){same.push(h);return}const patch={};SYNC_F.forEach(f=>{const a=e[f]??null,b=h[f]??null;const obj=(a&&typeof a==='object')||(b&&typeof b==='object');if(obj?canon(a)!==canon(b):String(a??'')!==String(b??''))patch[f]=a});
     if(patch.location!==undefined)patch.group_id=matchGroup(roundName,e.location);
     Object.keys(patch).length?upd.push({h,patch}):same.push(h)});
   const extra=have.filter(h=>!used.has(h.id));return {round:r,add,upd,same,extra}}
@@ -1617,7 +1677,8 @@ function readGraphicTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])retu
   return out}
 async function syncGraphic(rid,src,roundName){const wb=await fetchSheetBook(src.url);if(!wb.Sheets[src.tab])return null;const rows=readGraphicTab(wb,src.tab);
   const next=src.next||roundName.replace(/(\d+)(?!.*\d)/,n=>String(+n+1));
-  const parts=[[roundName,rows.filter(e=>!e._later)],[next,rows.filter(e=>e._later)]];parts.forEach(([,rs])=>rs.forEach((e,i)=>{e.sort=i+1;delete e._later}));
+  const g1=await rqMoved(roundName),g2=await rqMoved(next);
+  const parts=[[roundName,rows.filter(e=>!e._later&&!g1.has(digits(e.phone)))],[next,rows.filter(e=>e._later&&!g2.has(digits(e.phone)))]];parts.forEach(([,rs])=>rs.forEach((e,i)=>{e.sort=i+1;delete e._later}));
   const rids={[roundName]:rid};let r2=await Q(S.sb.from('rounds').select('id').eq('name',next).maybeSingle());
   if(!r2&&parts[1][1].length){r2=await ensureRound(next,'Cairo');const cur=(await Q(S.sb.from('rounds').select('course').eq('id',rid).single())).course;if(cur)await Q(S.sb.from('rounds').update({course:cur}).eq('id',r2.id))}
   if(r2)rids[next]=r2.id;
@@ -1629,12 +1690,13 @@ async function syncGraphic(rid,src,roundName){const wb=await fetchSheetBook(src.
     const ins=plan.add.map(e=>({...e,group_id:matchGroup(r.name,e.location),round_id:r.id,source:'sync',updated_by:S.me.id}));if(ins.length)await Q(S.sb.from('round_entries').insert(ins));
     for(const u of plan.upd)await Q(S.sb.from('round_entries').update({...u.patch,source:'sync',updated_by:S.me.id}).eq('id',u.h.id));add+=plan.add.length;upd+=plan.upd.length}
   return {add,upd}}
-async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src.url);if(!wb.Sheets[src.tab])return null;const rows=readSyncTab(wb,src.tab);
+async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src.url);if(!wb.Sheets[src.tab])return null;const gone=await rqMoved(roundName);const rows=readSyncTab(wb,src.tab).filter(e=>!gone.has(digits(e.phone)));
   const locs=new Set(rows.map(e=>locKey(e.location)).filter(Boolean));const groups=wb.SheetNames.filter(n=>n!==src.tab&&locs.has(locKey(n)));const bars=readGroupTabs(wb,groups,rows);
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;if(!force&&Date.now()-(S._asLast||0)<4*60e3)return;
+  try{const n=await applyRequests();if(n&&S.view==='requests'&&!S.modal)loadView()}catch(e){console.warn('requests',e)}
   const m=setting('round_sync',{})||{};if(!Object.keys(m).length)return;S._asBusy=true;let add=0,upd=0,made=[];
   try{delete S._books;const rounds=await Q(S.sb.from('rounds').select('id,name,course,region'));const byId=Object.fromEntries(rounds.map(r=>[r.id,r]));
     for(const [rid,src] of Object.entries(m)){const r=byId[rid];if(!r||!src||!src.url)continue;try{const x=src.layout==='graphic'?await syncGraphic(rid,src,r.name):await syncOneRound(rid,src,r.name);if(x){add+=x.add;upd+=x.upd}}catch(e){console.warn('round sync',r.name,e)}}
@@ -2465,6 +2527,7 @@ document.addEventListener('click',async e=>{
   else if(act==='refund'){e.stopPropagation();payModal(id,a.dataset.l,a.dataset.k)}
   else if(act==='pay-save'){a.disabled=true;await savePay();a.disabled=false}
   else if(act.startsWith('rr-')){e.stopPropagation();await rrAct(act,a,id)}
+  else if(act.startsWith('rq-')){e.stopPropagation();await rqAct(act,a,id)}
   else if(act.startsWith('cal-')){e.stopPropagation();await calAct(act,a,id)}
   else if(act==='proof-view'){e.stopPropagation();openProof(a.dataset.p)}
   else if(act==='proof-attach'){e.stopPropagation();proofAttachModal(a.dataset.t,a.dataset.id)}
