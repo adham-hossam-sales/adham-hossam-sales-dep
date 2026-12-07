@@ -1822,7 +1822,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=55;
+const APP_VER=56;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -1832,6 +1832,9 @@ async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
   try{const n=await applyRequests();if(n&&S.view==='requests'&&!S.modal)loadView()}catch(e){console.warn('requests',e)}
   /* once everything lives in the system, the Google Sheets are not read any more */
   if(setting('sheets_off',false)===true)return;
+  /* the sheets are no longer read in the background every few minutes: only when the Rounds page is opened,
+     before a round export, or from "Sync from Google Sheet". The timer above still applies the mentors' requests. */
+  if(!force)return;
   const m=setting('round_sync',{})||{};if(!Object.keys(m).length)return;S._asBusy=true;let add=0,upd=0,made=[];
   try{delete S._books;const rounds=await Q(S.sb.from('rounds').select('id,name,course,region'));const byId=Object.fromEntries(rounds.map(r=>[r.id,r]));
     for(const [rid,src] of Object.entries(m)){const r=byId[rid];if(!r||!src||!src.url)continue;try{const x=src.layout==='graphic'?await syncGraphic(rid,src,r.name):src.layout==='pr'?await syncPr(rid,src,r.name):await syncOneRound(rid,src,r.name);if(x){add+=x.add;upd+=x.upd}}catch(e){console.warn('round sync',r.name,e)}}
