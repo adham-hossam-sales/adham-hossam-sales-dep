@@ -162,7 +162,7 @@ const brandHead=(big)=>{const b=brand();return `<div class="auth-logo"><img src=
 const courseNames=()=>S.courses.filter(c=>c.active).map(c=>c.name);
 const platforms=()=>setting('platforms',['Instagram','Facebook','TikTok']);
 const checklist=()=>setting('checklist',[]);
-const weeklyOff=()=>setting('weekly_off',[5]);
+const weeklyOff=()=>setting('weekly_off',[]);
 const staffOff=()=>setting('staff_off',{})||{};
 const offDaysOf=uid=>{const m=staffOff();return Array.isArray(m[uid])?m[uid]:weeklyOff()};
 const offLabel=uid=>{const o=offDaysOf(uid);return o.length?o.map(x=>DOW[x]).join(', '):'No day off'};
@@ -226,7 +226,7 @@ async function logout(){stopLive();if(S.modal?.type==='forcepw')closeModal();awa
 
 /* ================= admin-only pages & import/export ================= */
 const ADMIN_VIEWS=['import','refunds','calendar','attendance','interns','requests'];
-const ADMIN_ACTS=['rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
+const ADMIN_ACTS=['res-xlsx','rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
 const ADMIN_SEL=ADMIN_ACTS.map(a=>`[data-act="${a}"]`).concat(['a[href="#import"]']).join(',');
 function viewAllowed(v){return isAdmin()||!ADMIN_VIEWS.includes(v)||(v==='refunds'&&S.me&&S.me.role==='finance')}
 function stripAdminOnly(el){if(!el||isAdmin())return;el.querySelectorAll(ADMIN_SEL).forEach(x=>x.remove())}
@@ -809,11 +809,51 @@ async function calAct(act,a,id){const C=calInit();
 }
 function confirmInline(a){if(a.dataset.sure)return true;a.dataset.sure='1';a.textContent='Click again to delete';setTimeout(()=>{if(a.isConnected){delete a.dataset.sure;a.textContent='Delete'}},4000);return false}
 
+/* ================= tidy Excel for reservations and refunds =================
+   Header row in the brand colour, filters on every column, money as 1,234, and the transfer screenshot as a
+   "View screenshot" link that opens the image (the link works for a year). */
+const PROOF_LINK_DAYS=365;
+async function proofLinks(paths){const U={};paths=[...new Set(paths.filter(Boolean))];
+  for(let i=0;i<paths.length;i+=100){try{const {data}=await S.sb.storage.from(PROOF_BUCKET).createSignedUrls(paths.slice(i,i+100),PROOF_LINK_DAYS*86400);(data||[]).forEach(x=>{if(x.signedUrl)U[x.path]=x.signedUrl})}catch(_){}}
+  return U}
+async function tidyBook(sheets,file){const X=(await styledXlsx())||XLSX;const wb=X.utils.book_new();
+  const head={font:{bold:true,color:{rgb:'FFFFFF'}},fill:{fgColor:{rgb:'5E1A29'}},alignment:{vertical:'center',horizontal:'center',wrapText:true},border:{bottom:{style:'thin',color:{rgb:'3A0F19'}}}};
+  const cellB={border:{bottom:{style:'hair',color:{rgb:'D9D9D9'}}},alignment:{vertical:'top'}};
+  sheets.forEach(sh=>{const rows=sh.rows;const keys=rows.length?Object.keys(rows[0]):[''];
+    const aoa=[keys,...(rows.length?rows.map(r=>keys.map(k=>r[k]??'')):[[sh.empty||'Nothing here']])];
+    const ws=X.utils.aoa_to_sheet(aoa);const money=new Set(sh.money||[]),links=new Set(sh.links||[]);
+    keys.forEach((k,c)=>{const h=ws[X.utils.encode_cell({r:0,c})];if(h)h.s=head});
+    rows.forEach((r,i)=>keys.forEach((k,c)=>{const a=X.utils.encode_cell({r:i+1,c});const cell=ws[a];if(!cell)return;cell.s=Object.assign({},cellB);
+      if(money.has(k)&&typeof cell.v==='number'){cell.z='#,##0';cell.s.numFmt='#,##0'}
+      if(links.has(k)){const v=String(cell.v||'');if(/^https?:/.test(v)){cell.v='View screenshot';cell.t='s';cell.l={Target:v,Tooltip:'Open the transfer screenshot'};cell.s=Object.assign({},cellB,{font:{color:{rgb:'1155CC'},underline:true}})}
+        else if(v==='MISSING'){cell.s=Object.assign({},cellB,{font:{bold:true,color:{rgb:'C00000'}}})}}}));
+    ws['!cols']=keys.map(k=>({wch:links.has(k)?18:Math.min(40,Math.max(String(k).length,...rows.slice(0,500).map(r=>String(r[k]??'').length))+2)}));
+    ws['!rows']=[{hpt:30}];
+    if(rows.length)ws['!autofilter']={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:rows.length,c:keys.length-1}})};
+    ws['!views']=[{state:'frozen',xSplit:0,ySplit:1,topLeftCell:'A2'}];
+    X.utils.book_append_sheet(wb,ws,sh.name)});
+  X.writeFile(wb,file)}
+async function exportResXlsx(){const R=S.d.res||[];if(!R.length){toast('No reservations in this period');return}
+  const ids=R.map(r=>r.id),pays=[];for(let i=0;i<ids.length;i+=150){const part=ids.slice(i,i+150);pays.push(...await all(()=>S.sb.from('reservation_payments').select('reservation_id,kind,amount,method,pay_date,proof_path,created_at').in('reservation_id',part).order('created_at')))}
+  const U=await proofLinks(pays.map(p=>p.proof_path));
+  const rows=R.slice().sort((a,b)=>String(a.res_date||'').localeCompare(String(b.res_date||''))||String(a.created_at||'').localeCompare(String(b.created_at||''))).map(r=>{const b=resBalance(r);const P=pays.filter(p=>p.reservation_id===r.id&&p.kind!=='refund');const first=P[0];
+    return {'Date':r.res_date||'','Contract':r.code||'','Client':r.client_name||'','Phone':r.phone||'','Course':r.course||'','Round / group':r.group_id?groupName(r.group_id):(r.round_name||''),'Attendance':r.attendance||'',
+      'Sales agent':pname(r.agent_id),'Price (EGP)':r.price!=null?+r.price:'','Paid (EGP)':+r.amount||0,'Refunded (EGP)':+r.refunded||0,'Remaining (EGP)':b.remain||0,'Deposit or full':r.payment||'','Method':r.method||(first&&first.method)||'',
+      'Payments':P.length,'Status':r.status||'','Transfer screenshot':first&&first.proof_path?(U[first.proof_path]||''):'MISSING','More screenshots':P.slice(1).filter(p=>p.proof_path).map(p=>U[p.proof_path]).filter(Boolean).length||''}});
+  await tidyBook([{name:'Reservations',rows,money:['Price (EGP)','Paid (EGP)','Refunded (EGP)','Remaining (EGP)'],links:['Transfer screenshot']}],'reservations-'+today()+'.xlsx');return rows.length}
+async function exportRefundsXlsx(){const L=S.d.rr||[];if(!L.length){toast('No refunds yet');return}
+  const U=await proofLinks(L.map(q=>q.proof_path));const dt=x=>x?new Date(x).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+  const KIND={overpaid:'Paid more than the price',cancelled:'Client cancelled',other:'Other'};
+  const rows=L.slice().sort((a,b)=>String(a.requested_at||'').localeCompare(String(b.requested_at||''))).map(q=>({'Requested at':dt(q.requested_at),'Contract':q.res_code||'','Client':q.client_name||'','Phone':q.client_phone||'','Course':q.course||'',
+    'Sales agent':pname(q.agent_id),'Type':KIND[q.kind]||q.kind||'','Why':q.why||'','Paid before (EGP)':+q.paid_snapshot||0,'Requested (EGP)':+q.requested_amount||0,'Approved (EGP)':q.amount!=null?+q.amount:'',
+    'Status':(RR_ST[q.status]||{}).t||q.status,'Send by':q.method||'','To number':q.wallet_phone||'','Name on number':q.wallet_name||'','Reviewed by':q.reviewed_by?pname(q.reviewed_by):'','Review note':q.review_note||'',
+    'Paid on':q.pay_date||'','Paid by':q.paid_by?pname(q.paid_by):'','Transfer screenshot':q.proof_path?(U[q.proof_path]||''):(q.status==='Paid'?'MISSING':'')}));
+  await tidyBook([{name:'Refunds',rows,money:['Paid before (EGP)','Requested (EGP)','Approved (EGP)'],links:['Transfer screenshot']}],'refunds-'+today()+'.xlsx');return rows.length}
 /* ================= daily Excel: every reservation and every refund of one day, with all the details ================= */
 function dayXlsxModal(){S.modal={type:'dayx'};
   openModal(`${mhead('Day Excel: reservations + refunds')}<div class="mb">
    <div class="field"><label for="dx-day">Day</label><input type="date" class="inp" id="dx-day" value="${today()}" max="${today()}"></div>
-   <div class="hint">One file with two sheets: <b>Reservations</b> (every booking made that day, with the price, cash or installments, the amount paid and a link to the transfer screenshot) and <b>Refunds</b> (every refund requested, reviewed or paid that day, with all its details). Screenshot links work for 7 days.</div>
+   <div class="hint">One file with two sheets: <b>Reservations</b> (every booking made that day, with the price, cash or installments, the amount paid and a link to the transfer screenshot) and <b>Refunds</b> (every refund requested, reviewed or paid that day, with all its details). Screenshot links open the image and work for a year.</div>
   </div><div class="mf"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="dx-go">Download Excel</button></div>`)}
 async function dayXlsx(day,btn){
   const from=new Date(day+'T00:00:00'),to=new Date(from.getTime()+864e5);const a=from.toISOString(),b=to.toISOString();
@@ -827,7 +867,7 @@ async function dayXlsx(day,btn){
   const RR={};[...r1,...r2,...r3].forEach(q=>RR[q.id]=q);const refunds=Object.values(RR).sort((x,y)=>(x.requested_at||'').localeCompare(y.requested_at||''));
   // signed links for every screenshot
   const paths=[...new Set([...pays.map(p=>p.proof_path),...refunds.map(q=>q.proof_path)].filter(Boolean))];const URL={};
-  if(paths.length){try{const {data}=await S.sb.storage.from(PROOF_BUCKET).createSignedUrls(paths,7*86400);(data||[]).forEach(x=>{if(x.signedUrl)URL[x.path]=x.signedUrl})}catch(_){}}
+  Object.assign(URL,await proofLinks(paths));
   const resRows=res.map(r=>{const P=pays.filter(p=>p.reservation_id===r.id);const first=P.find(p=>p.kind==='payment');const paidIn=P.filter(p=>p.kind==='payment').reduce((t,p)=>t+(+p.amount||0),0);
     return {'Code':r.code,'Booked at':dt(r.created_at),'Client':r.client_name||'','Phone':r.phone||'','Email':r.email||'','Course':r.course||'','Round':r.round_name||'','Group / place':gname(r.group_id),'Attendance':r.attendance||'',
       'Sales agent':pname(r.agent_id),'Cash or installments':r.plan||'','Cash price (EGP)':r.price_cash!=null?+r.price_cash:'','Installments price (EGP)':r.price_inst!=null?+r.price_inst:'','Price joined with (EGP)':+r.price||0,'Deposit or full':r.payment||'','Paid at booking (EGP)':first?+first.amount:0,'Total paid (EGP)':paidIn,'Refunded (EGP)':+r.refunded||0,'Net paid (EGP)':+r.amount||0,
@@ -840,15 +880,12 @@ async function dayXlsx(day,btn){
     'Status':q.status,'Send by':q.method||'','To number':q.wallet_phone||'','Name on number':q.wallet_name||'','Requested by':pname(q.requested_by),'Requested at':dt(q.requested_at),
     'Reviewed by':q.reviewed_by?pname(q.reviewed_by):'','Reviewed at':dt(q.reviewed_at),'Review note':q.review_note||'','Paid by':q.paid_by?pname(q.paid_by):'','Paid on':q.pay_date||'','Paid with':q.paid_method||'','Payment note':q.pay_note||'',
     'Transfer screenshot':q.proof_path?(URL[q.proof_path]||q.proof_path):''}));
-  const wb=XLSX.utils.book_new();
-  const mk=(rows,empty)=>{const ws=XLSX.utils.json_to_sheet(rows.length?rows:[{'':empty}]);if(rows.length){const keys=Object.keys(rows[0]);ws['!cols']=keys.map(k=>({wch:Math.min(45,Math.max(k.length,...rows.map(r=>String(r[k]??'').length).slice(0,500))+2)}))}return ws};
-  XLSX.utils.book_append_sheet(wb,mk(resRows,'No reservations on '+day),'Reservations');
-  XLSX.utils.book_append_sheet(wb,mk(rfRows,'No refunds on '+day),'Refunds');
   const sum=[{'':'Day',' ':day},{'':'Reservations',' ':resRows.length},{'':'Cash',' ':resRows.filter(r=>/كاش|cash/i.test(r['Cash or installments'])).length},{'':'Installments',' ':resRows.filter(r=>/قسط|inst/i.test(r['Cash or installments'])).length},
     {'':'Paid at booking (EGP)',' ':resRows.reduce((t,r)=>t+r['Paid at booking (EGP)'],0)},{'':'Missing screenshot',' ':resRows.filter(r=>r['Transfer screenshot']==='MISSING').length},
     {'':'Refunds (any step today)',' ':rfRows.length},{'':'Refunds paid today (EGP)',' ':refunds.filter(q=>/Paid/.test(what(q))).reduce((t,q)=>t+(+q.amount||0),0)}];
-  const ws=XLSX.utils.json_to_sheet(sum);ws['!cols']=[{wch:28},{wch:16}];XLSX.utils.book_append_sheet(wb,ws,'Summary');
-  XLSX.writeFile(wb,`sales-day-${day}.xlsx`);return {res:resRows.length,rf:rfRows.length}}
+  await tidyBook([{name:'Reservations',rows:resRows,empty:'No reservations on '+day,money:['Cash price (EGP)','Installments price (EGP)','Price joined with (EGP)','Paid at booking (EGP)','Total paid (EGP)','Refunded (EGP)','Net paid (EGP)','Remaining (EGP)'],links:['Transfer screenshot']},
+    {name:'Refunds',rows:rfRows,empty:'No refunds on '+day,money:['Paid before (EGP)','Course price (EGP)','Suggested (EGP)','Requested (EGP)','Approved (EGP)'],links:['Transfer screenshot']},
+    {name:'Summary',rows:sum.map(x=>({'Item':x[''],'Value':x[' ']}))}],`sales-day-${day}.xlsx`);return {res:resRows.length,rf:rfRows.length}}
 /* ================= deferral / withdrawal / group-change requests (sent from the mentors' link) ================= */
 const RQ_K={defer:['Deferral','blue'],withdraw:['Withdrawal','red'],transfer:['Group change','accent']};
 const RQ_S={pending:['Waiting','amber'],applied:['Done','green'],review:['Needs your check','red'],rejected:['Rejected','']};
@@ -923,7 +960,7 @@ async function loadRefunds(){
 }
 function refundsView(){
   const L=S.d.rr;const agent=asAgent();const fin=S.me.role==='finance';
-  const head=`<div class="head"><div><h1>${agent?'My refund requests':'Refunds'}</h1><div class="sub">${fin&&!isAdmin()?'Refunds the team leader approved. Send the money, attach the screenshot and mark it paid.':'A refund is a request: the sales person opens it from the reservation → the admin approves, rejects or turns it into a deferral → the money is sent and the screenshot attached.'}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Excel (reservations + refunds)</button>':''}</div>`;
+  const head=`<div class="head"><div><h1>${agent?'My refund requests':'Refunds'}</h1><div class="sub">${fin&&!isAdmin()?'Refunds the team leader approved. Send the money, attach the screenshot and mark it paid.':'A refund is a request: the sales person opens it from the reservation → the admin approves, rejects or turns it into a deferral → the money is sent and the screenshot attached.'}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Excel (reservations + refunds)</button>':''}${(isAdmin()||fin)&&L&&L.length?'<button class="btn" data-act="rr-xlsx">⬇ Export Excel</button>':''}</div>`;
   if(!L)return head+'<div class="card"><span class="spin"></span></div>';
   const by=s=>L.filter(q=>q.status===s);const sum=(a,k)=>a.reduce((t,q)=>t+(+q[k]||0),0);
   const m0=today().slice(0,7);const paidM=L.filter(q=>q.status==='Paid'&&(q.pay_date||'').slice(0,7)===m0);const late=L.filter(rrLate);
@@ -1248,7 +1285,7 @@ function resView(){
   const R0=S.d.res;const mgr=isMgr();const R=R0?(S.resf.due?R0.filter(r=>resBalance(r).over>0):R0):null;
   const active=R0?R0.filter(r=>!['Cancelled'].includes(r.status)):[];const rev=active.reduce((s,r)=>s+(+r.amount||0),0);const noGroup=active.filter(r=>!r.group_id&&r.status==='Active').length;
   const refunded=(R0||[]).reduce((s,r)=>s+(+r.refunded||0),0);const due=(R0||[]).map(resBalance).filter(b=>b.over>0);const dueSum=due.reduce((s,b)=>s+b.over,0);
-  return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Excel (reservations + refunds)</button>':''}${R0&&R0.length?'<button class="btn" data-act="res-csv">Export CSV</button>':''}</div>
+  return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Excel (reservations + refunds)</button>':''}${R0&&R0.length?'<button class="btn" data-act="res-xlsx">⬇ Export Excel</button>':''}</div>
   <div class="kpis">${kpi('Reservations',active.filter(r=>r.status==='Active').length)}${kpi('Collected (net)',egp(rev))}${kpi('Avg per client',egp(active.length?rev/active.length:0))}${kpi('Refunded',egp(refunded))}${kpi('Refunds due (overpaid)',due.length,due.length?egp(dueSum):'',due.length>0)}${kpi('Not in a group yet',noGroup,'',noGroup>0)}</div>
   <div class="row"><select class="inp" data-ch="resf.status" id="rs-st"><option value="">All statuses</option>${Object.keys(RSTATUS).map(s=>`<option ${S.resf.status===s?'selected':''}>${s}</option>`).join('')}</select>
    ${mgr?`<select class="inp ar" data-ch="resf.agent" id="rs-ag"><option value="">All agents</option>${filterAgents().map(a=>`<option value="${a.id}" ${S.resf.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}
@@ -1711,6 +1748,27 @@ async function saveRoundPay(id){const amt=+$('#rp-amt').value;if(!(amt>0)){toast
   const ok=await guard(async()=>{const proof=await uploadProof('rp-proof','round');
     await Q(S.sb.from('round_payments').insert({entry_id:id,kind:$('#rp-kind').value,amount:amt,method:$('#rp-meth').value,received_on:$('#rp-to').value.trim()||null,pay_date:$('#rp-date').value||today(),note:$('#rp-note').value.trim()||null,proof_path:proof,by:S.me.id}))},'Payment saved ✓');
   if(!ok)return;await refreshRoundEnts(true);const e=S.d.rounds.ents.find(x=>x.id===id);if(e)fillEntryPays(e)}
+/* A change to a student in a round also goes to their reservation: name, mobile, group, agent, status, and the paid
+   amount when the reservation has a single payment. The reservation's own trigger then writes back into the round row,
+   so the round row is saved again at the end to keep exactly what was typed. */
+const ENTRY_TO_RES={'Refunded':'Refunded','Withdrawn':'Cancelled','Active':'Active','Deferred in':'Active','Later start':'Active'};
+async function entryToReservation(e,v,id){
+  try{const r=await Q(S.sb.from('reservations').select('id,client_name,phone,group_id,agent_id,status,amount').eq('id',e.reservation_id).maybeSingle());if(!r)return;
+    const patch={};const ch=k=>v[k]!==undefined&&String(v[k]??'')!==String(e[k]??'');
+    if(ch('name')&&v.name)patch.client_name=v.name;
+    if(ch('phone')&&v.phone)patch.phone=normPhone(v.phone)||v.phone;
+    if(v.group_id&&v.group_id!==r.group_id)patch.group_id=v.group_id;
+    if(ch('agent')&&v.agent){const p=Object.values(S.profiles).find(x=>x.name&&x.name.trim().toLowerCase()===String(v.agent).trim().toLowerCase());if(p&&p.id!==r.agent_id)patch.agent_id=p.id}
+    if(ch('status')&&ENTRY_TO_RES[v.status]&&ENTRY_TO_RES[v.status]!==r.status)patch.status=ENTRY_TO_RES[v.status];
+    let note='';
+    if(ch('deposit')&&v.deposit!=null&&+v.deposit!==+r.amount){
+      const pays=await Q(S.sb.from('reservation_payments').select('id,kind,amount').eq('reservation_id',r.id));
+      if(pays.length===1&&pays[0].kind!=='refund')await Q(S.sb.from('reservation_payments').update({amount:+v.deposit}).eq('id',pays[0].id));
+      else note=pays.length?'The reservation has several payments, so change the paid amount from the reservation.':'The reservation has no payment yet: add it from the reservation.'}
+    if(Object.keys(patch).length)await Q(S.sb.from('reservations').update(patch).eq('id',r.id));
+    await Q(S.sb.from('round_entries').update(v).eq('id',id));
+    toast(note||'Reservation updated too ✓')}
+  catch(err){console.error(err);toast('Saved in the round, but the reservation was not updated: '+errMsg(err))}}
 function readEntry(){const g=k=>{const el=$('#re-'+k);return el?el.value.trim():''};
   const rn=(S.d.rounds.rounds.find(x=>x.id===S.rd.round)||{}).name;
   const v={notes:g('notes')||null,email:g('email')||null,ref:g('ref')||null,location:locKey(g('location'))||null,group_id:matchGroup(rn,g('location')),status:$('#re-status').value,updated_at:nowISO(),updated_by:S.me.id};
@@ -1856,7 +1914,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=59;
+const APP_VER=61;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2038,7 +2096,9 @@ async function roundsClick(act,a,id){
   else if(act==='rd-entry')entryModal(+id);
   else if(act==='rd-add')entryModal(null);
   else if(act==='rd-save-entry'){const v=readEntry();const mid=S.modal.id;if(!mid&&!v.name&&!v.phone){toast('Add at least a name or a mobile');return}
-    if(await guard(()=>mid?Q(S.sb.from('round_entries').update(v).eq('id',mid)):Q(S.sb.from('round_entries').insert({...v,round_id:S.rd.round,source:'manual',sort:D.ents.length+1})),'Saved ✓')){closeModal();loadView()}}
+    const before=mid?D.ents.find(x=>x.id===mid):null;
+    if(await guard(()=>mid?Q(S.sb.from('round_entries').update(v).eq('id',mid)):Q(S.sb.from('round_entries').insert({...v,round_id:S.rd.round,source:'manual',sort:D.ents.length+1})),'Saved ✓')){
+      if(before&&before.reservation_id)await entryToReservation(before,v,mid);closeModal();loadView()}}
   else if(act==='rd-del-entry'){if(a.dataset.sure!=='1'){a.dataset.sure='1';a.textContent='Click again to delete';return}
     if(await guard(()=>Q(S.sb.from('round_entries').delete().eq('id',+id)),'Row deleted')){closeModal();loadView()}}
   else if(act==='rd-defer'){const to=+$('#re-to').value;if(!to){toast('Pick the round to defer to');return}const e=D.ents.find(x=>x.id===+id);const from=D.rounds.find(r=>r.id===S.rd.round),tgt=D.rounds.find(r=>r.id===to);
@@ -2366,6 +2426,7 @@ function attData(){
       if(d>t){c.state='F';return c}
       s.employed++;const a=act[p.id]&&act[p.id][d]!=null;if(a)s.calls+=act[p.id][d]||0;
       const lv=entries.find(l=>l.kind==='leave');
+      if(lv&&lv.type==='day_off'){s.off++;if(a){s.offWorked++;c.state='W'}else c.state='O';return c}
       if(lv){s.leave++;const lb=logType(lv.type).label;s.leaveTypes[lb]=(s.leaveTypes[lb]||0)+1;c.state='L';return c}
       const isOff=off.includes(parseD(d).getDay());
       if(isOff){s.off++;if(a){s.offWorked++;c.state='W'}else c.state='O'}
@@ -2711,6 +2772,8 @@ document.addEventListener('click',async e=>{
   else if(act==='proof-attach-save'){a.disabled=true;await saveProofAttach();a.disabled=false}
   else if(act==='day-xlsx'){dayXlsxModal()}
   else if(act==='dx-go'){const d=$('#dx-day').value;if(!d){toast('Pick the day');return}a.disabled=true;const r=await guard(()=>dayXlsx(d,a));a.disabled=false;if(r){closeModal();toast(`Downloaded: ${r.res} reservations · ${r.rf} refunds`)}}
+  else if(act==='res-xlsx'){a.disabled=true;const n=await guard(()=>exportResXlsx());a.disabled=false;if(n)toast(`Downloaded ${n} reservations ✓`)}
+  else if(act==='rr-xlsx'){a.disabled=true;const n=await guard(()=>exportRefundsXlsx());a.disabled=false;if(n)toast(`Downloaded ${n} refunds ✓`)}
   else if(act==='res-csv'){const R=S.d.res||[];csvDownload('reservations-'+today()+'.csv',[['Contract','Client','Phone','Agent','Course','Group','Attendance','Price','Paid (net)','Refunded','Refund due','Remaining','First payment','Method','Date','Status'],...R.map(r=>{const b=resBalance(r);return [r.code,r.client_name,r.phone,pname(r.agent_id),r.course,r.group_id?groupName(r.group_id):'',r.attendance,r.price??'',r.amount,r.refunded||0,b.over||'',b.remain||'',r.payment,r.method,r.res_date,r.status]})])}
   // reports
   else if(act==='rep-add')reportModal(null);
