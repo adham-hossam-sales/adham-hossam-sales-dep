@@ -149,6 +149,7 @@ function reserveToSheet(b) {
   const rs = JSON.parse(UrlFetchApp.fetch(SB_URL + '/rest/v1/reservations?select=*&id=eq.' + encodeURIComponent(b.reservation_id), { headers: a.h, muteHttpExceptions: true }).getContentText() || '[]');
   if (!rs.length) throw new Error('Reservation not found');
   const r = rs[0], x = b.row || {};
+  if (/refunded|cancelled/i.test(r.status || '')) throw new Error('This reservation is ' + r.status + ', so it is not added to the sheet');
   if (Date.now() - new Date(r.created_at).getTime() > 7 * 86400000 && a.me.role !== 'admin') throw new Error('Only admins can resend old reservations');
   const course = String(r.course || '');
   const kind = /pr/i.test(course) ? 'pr' : /graphic/i.test(course) ? 'graphic' : /edit/i.test(course) ? 'editing' : 'marketing';
@@ -167,6 +168,12 @@ function findInsertRow(ws, firstDataRow) {
   const v = ws.getRange(firstDataRow, 3, last - firstDataRow + 1, 2).getDisplayValues();
   for (let i = 0; i < v.length; i++) if (!String(v[i][0]).trim() && !String(v[i][1]).trim()) return { row: firstDataRow + i, below: i < v.length - 1 };
   return { row: last + 1, below: false };
+}
+function hasEmail(ws, firstDataRow, em) {
+  em = String(em || '').trim().toLowerCase(); const last = ws.getLastRow(); if (!em || em.indexOf('@') < 1 || last < firstDataRow) return 0;
+  const v = ws.getRange(firstDataRow, 11, last - firstDataRow + 1, 1).getDisplayValues();
+  for (let i = 0; i < v.length; i++) if (String(v[i][0]).toLowerCase().indexOf(em) >= 0) return firstDataRow + i;
+  return 0;
 }
 function hasPhone(ws, col, firstDataRow, ph) {
   const last = ws.getLastRow(); if (last < firstDataRow || !ph) return 0;
@@ -202,14 +209,14 @@ function writeMarketing(r, x) {
   [ri, li].forEach(function (ti) {
     if (ti < 0) return;
     const ws = tabs[ti];
-    const dup = hasPhone(ws, 4, 1, ph);
+    const dup = hasPhone(ws, 4, 1, ph) || hasEmail(ws, 1, r.email);
     if (dup) { done.push({ tab: names[ti], row: dup, skipped: 'already there' }); return; }
     const pos = findInsertRow(ws, 1);
     if (pos.below) ws.insertRowBefore(pos.row);
     // the date shows once per day, on the first booking of that day
     let lastDate = '';
     if (pos.row > 1) { const av = ws.getRange(1, 1, pos.row - 1, 1).getDisplayValues(); for (let i = av.length - 1; i >= 0; i--) if (String(av[i][0]).trim()) { lastDate = String(av[i][0]).trim(); break; } }
-    const row = [lastDate === dm ? '' : dm, '', r.client_name && r.client_name !== 'Unknown' ? r.client_name : '', phoneVal, Number(r.amount) || '', recv, agent, locText, plan, notes, r.email || ''];
+    const row = [lastDate === dm ? '' : dm, '', (r.client_name || 'Unknown'), phoneVal, Number(r.amount) || '', recv, agent, locText, plan, notes, r.email || ''];
     if (pos.row > 1) ws.getRange(pos.row - 1, 1, 1, 11).copyTo(ws.getRange(pos.row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
     ws.getRange(pos.row, 1, 1, 11).setValues([row]);
     done.push({ tab: names[ti], row: pos.row });
@@ -226,7 +233,7 @@ function writeTable(kind, r, x) {
   if (!ws) tabs.forEach(function (t) { if (!ws && want.test(t.getName())) ws = t; });
   if (!ws) throw new Error('No ' + kind + ' tab in ' + ss.getName());
   const ph = digits10(r.phone);
-  const dup = hasPhone(ws, 4, 2, ph);
+  const dup = hasPhone(ws, 4, 2, ph) || hasEmail(ws, 2, r.email);
   if (dup) return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: dup, skipped: 'already there' }] };
   // the dropdown lists of this sheet
   const lists = ss.getSheetByName('Lists'); const L = lists ? lists.getRange(2, 1, 59, 5).getDisplayValues() : [];
@@ -244,6 +251,6 @@ function writeTable(kind, r, x) {
   const pos = findInsertRow(ws, 2);
   const today = new Date((r.res_date ? String(r.res_date).slice(0, 10) : Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd')) + 'T12:00:00');
   const phoneTxt = ph.length === 10 ? '0' + ph : String(r.phone || '');
-  ws.getRange(pos.row, 2, 1, 12).setValues([[today, r.client_name && r.client_name !== 'Unknown' ? r.client_name : '', phoneTxt, agent, method, Number(r.amount) || '', r.price != null ? Number(r.price) : '', type, place, r.email || '', '', comment]]);
+  ws.getRange(pos.row, 2, 1, 12).setValues([[today, (r.client_name || 'Unknown'), phoneTxt, agent, method, Number(r.amount) || '', r.price != null ? Number(r.price) : '', type, place, r.email || '', '', comment]]);
   return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: pos.row }] };
 }
