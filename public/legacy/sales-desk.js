@@ -1669,9 +1669,9 @@ function entryModal(id){
   const round=D.rounds.find(r=>r.id===S.rd.round);
   const locs=[...new Set((D.G?D.G.tabs.map(t=>t.label):[]).concat(S.groups.filter(g=>g.name===round.name).map(g=>locKey((g.location||'')+' '+(g.schedule||'')))))];
   S.modal={type:'rentry',id};
-  const f=(k,t,cls='')=>`<div class="field"><label for="re-${k}">${t}</label><input class="inp ${cls}" dir="auto" id="re-${k}" value="${esc(e[k]??'')}" ${auto&&!['notes','email','ref','location'].includes(k)?'disabled':''} ${k==='location'?'list="re-locs"':''}></div>`;
+  const f=(k,t,cls='')=>`<div class="field"><label for="re-${k}">${t}</label><input class="inp ${cls}" dir="auto" id="re-${k}" value="${esc(e[k]??'')}" ${k==='location'?'list="re-locs"':''}></div>`;
   openModal(`${mhead(id?'<span class="ar">'+esc(e.name||'Student')+'</span>':'Add student to '+esc(round.name))}<div class="mb">
-   ${auto?`<div class="note">Added automatically from reservation <b>${esc(e.ref||'')}</b>. Name, mobile, paid amount, agent and plan follow the reservation. You can change the group, status, notes and email here. If sales later puts the reservation in a group, that group is used.</div>`:''}
+   ${auto?`<div class="note">Added automatically from reservation <b>${esc(e.ref||'')}</b>. You can edit every field here; the reservation itself does not change.</div>`:''}
    <div class="row">${f('name','Name','ar')}${f('phone','Mobile')}</div>
    <div class="row">${f('booked_on','Booked on (d/m)')}${f('ref','Code')}${f('deposit','Paid (EGP)')}</div>
    <div class="row">${f('received_on','Paid to (VC / InstaPay number)','ar')}${f('agent','Agent','ar')}</div>
@@ -1856,7 +1856,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=58;
+const APP_VER=59;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
