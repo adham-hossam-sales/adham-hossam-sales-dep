@@ -55,6 +55,9 @@ const fuLabel=l=>l.follow_up_at?(dayOf(l.follow_up_at)===today()?'Today ':fmtDay
 /* Call Later / Follow-ups only count for leads given to an agent on or after this day (Settings key "fu_from").
    Leads given before it keep their status but do not show in Call later, Follow-ups or the reminders. */
 const FU_FROM_DEFAULT='2026-12-07';
+/* daily reports are counted (missing / late) from this day on (Settings key "reports_from") */
+const REPORTS_FROM_DEFAULT='2026-12-07';
+const reportsFrom=()=>setting('reports_from',REPORTS_FROM_DEFAULT);
 const fuScope=q=>q.gte('assigned_at',startISO(setting('fu_from',FU_FROM_DEFAULT)));
 const dueOr=()=>`follow_up_at.lte.${new Date().toISOString()},and(follow_up_at.is.null,follow_up.lte.${today()})`;
 /* a small mark next to the client's name: ⏰ for call-backs, a red dot for follow-ups */
@@ -1363,14 +1366,14 @@ function reportsView(){
   if(!R)return head+'<div class="empty"><span class="spin"></span></div>';
   if(S.rf.tab==='mine')return head+`<div>${addBtn}</div>`+repTable(R.mine,false);
   if(S.rf.tab==='team')return head+mgrReportsHtml(R.mgr);
-  if(S.rf.tab==='sum'){const [from,to]=periodRange();const days=daysBetween(from,to);
+  if(S.rf.tab==='sum'){const [from,to]=periodRange();const f0=from<reportsFrom()?reportsFrom():from;const days=to<f0?0:daysBetween(f0,to);
     const rows=myAgents().map(a=>{const s={n:0,received:0,no_answer:0,want_wp:0,qualified:0,not_qualified:0,reservations:0,ck:0};(R.sum||[]).filter(r=>r.agent_id===a.id).forEach(r=>{s.n++;['received','no_answer','want_wp','qualified','not_qualified','reservations'].forEach(k=>s[k]+=r[k]||0);s.ck+=Object.values(r.checklist||{}).filter(Boolean).length/((r.checklist_items||list).length||1)});return {a,s}});
     return head+`<div class="row"><div class="sp"></div><button class="btn" data-act="rep-csv">Export CSV</button></div><div class="tbl-wrap"><table class="cards"><thead><tr><th>Agent</th><th>Reports</th><th>Leads in</th><th>No answer</th><th>WhatsApp</th><th>Qualified</th><th>Not qualified</th><th>Reservations</th><th>Avg checklist</th></tr></thead><tbody>
     ${rows.map(({a,s})=>`<tr><td data-l="Agent"><b class="ar">${esc(a.name)}</b></td><td class="n" data-l="Reports">${s.n} of ${days}</td><td class="n" data-l="Leads in">${s.received}</td><td class="n" data-l="No answer">${s.no_answer}</td><td class="n" data-l="WhatsApp">${s.want_wp}</td><td class="n" data-l="Qualified">${s.qualified}</td><td class="n" data-l="Not qualified">${s.not_qualified}</td><td class="n" data-l="Reservations"><b>${s.reservations}</b></td><td class="n" data-l="Avg checklist">${s.n?Math.round(s.ck*100/s.n)+'%':'—'}</td></tr>`).join('')||'<tr><td colspan="9" class="empty">No agents yet</td></tr>'}
     </tbody></table></div>`;}
-  const d=R.date;const by=Object.fromEntries(R.day.map(r=>[r.agent_id,r]));const ag=myAgents();const miss=ag.filter(a=>!by[a.id]);
+  const d=R.date;const by=Object.fromEntries(R.day.map(r=>[r.agent_id,r]));const ag=myAgents();const counted=d>=reportsFrom();const miss=counted?ag.filter(a=>!by[a.id]):[];
   return head+`<div class="row"><div class="field" style="max-width:200px;flex:0"><label for="rf-date">Day</label><input type="date" class="inp" id="rf-date" data-ch="rf-date" value="${d}" max="${today()}"></div></div>
-  ${miss.length?`<div class="note bad">No report yet for ${fmtDay(d)}: <span class="ar">${miss.map(a=>esc(a.name)).join(', ')}</span></div>`:ag.length?'<div class="note good">Every agent added a report for this day ✓</div>':''}
+  ${!counted?`<div class="note info">Daily reports are counted from ${fmtDay(reportsFrom())}.</div>`:''}${miss.length?`<div class="note bad">No report yet for ${fmtDay(d)}: <span class="ar">${miss.map(a=>esc(a.name)).join(', ')}</span></div>`:ag.length?'<div class="note good">Every agent added a report for this day ✓</div>':''}
   <div class="tbl-wrap"><table class="cards"><thead><tr><th>Agent</th><th>Status</th><th>Leads in</th><th>No answer</th><th>WhatsApp</th><th>Max 2 calls</th><th>Qualified</th><th>Not qualified</th><th>Reservations</th><th>Checklist</th></tr></thead><tbody>
   ${ag.map(a=>{const r=by[a.id];if(!r)return `<tr><td data-l="Agent"><b class="ar">${esc(a.name)}</b></td><td data-l="Status"><span class="pill red">Not added</span></td><td colspan="8"></td></tr>`;
    return `<tr class="click" data-act="rep-open" data-id="${r.id}"><td data-l="Agent"><b class="ar">${esc(a.name)}</b></td><td data-l="Status"><span class="pill green">Added ${fmtTime(r.created_at)}</span>${r.updated_at&&r.updated_at.slice(0,16)!==r.created_at.slice(0,16)?' <span class="pill">edited</span>':''}</td>
@@ -1853,7 +1856,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=57;
+const APP_VER=58;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2367,7 +2370,7 @@ function attData(){
       const isOff=off.includes(parseD(d).getDay());
       if(isOff){s.off++;if(a){s.offWorked++;c.state='W'}else c.state='O'}
       else{s.expected++;if(a){s.present++;c.state='A'}else if(d===t)c.state='P';else{s.absent++;c.state='X'}}
-      if(!isOff&&p.role==='agent'){const r=rep[p.id]&&rep[p.id][d];
+      if(!isOff&&p.role==='agent'&&d>=reportsFrom()){const r=rep[p.id]&&rep[p.id][d];
         if(!r&&d<t){s.missing++;if(!entries.some(e=>e.type==='no_report'))auto.push('no_report')}
         else if(r&&r>reportDeadlineISO(d)){s.late++;if(!entries.some(e=>e.type==='late_report'))auto.push('late_report')}}
       return c;});
