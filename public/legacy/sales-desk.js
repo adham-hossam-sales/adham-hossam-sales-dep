@@ -135,6 +135,7 @@ async function all(build){const P=1000,B=4;let out=[];const first=await build().
 function errMsg(e){const m=(e&&(e.message||e.error_description))||String(e);
   if(/row-level security|permission denied/i.test(m))return "You don't have permission to do that.";
   if(/duplicate key.*daily_reports/i.test(m))return 'There is already a report for that day.';
+  {const d=/DUP_RESERVATION\s+(\S+)/.exec(m);if(d)return `This client already has a reservation for this course (${d[1]}). Open it from Reservations instead of booking again.`}
   if(/Failed to fetch|NetworkError/i.test(m))return "Can't reach the server. Check your internet connection.";
   return m;}
 async function guard(fn,ok){try{const r=await fn();if(ok)toast(ok);return r==null?true:r}catch(e){console.error(e);toast(errMsg(e));return false}}
@@ -527,7 +528,7 @@ function newClientModal(){
 let NC_T=null;
 async function ncCheckDup(){const v=$('#nc-phone');const box=$('#nc-dup');if(!v||!box)return null;const ph=normPhone(v.value);if(!ph){box.style.display='none';return null}
   try{const {data,error}=await S.sb.rpc('lead_phone_owner',{p:ph});if(error)throw error;
-    if(data&&data.length){box.style.display='';box.innerHTML=`⚠ This number is already in the system with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}, added ${esc(fmtDay(dayOf(data[0].created_at)))}). You can still add it.`;return data}
+    if(data&&data.length){box.style.display='';box.innerHTML=isMgr()?`⚠ This number is already in the system with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}). Adding it moves it to the agent you pick, as New. It leaves ${esc(data[0].agent)}'s list.`:'⚠ This number is already in the system. Adding it moves it to you, as New.';return data}
     box.style.display='none';return []}catch(e){return null}}
 async function ncSave(){
   const name=$('#nc-name').value.trim()||'Unknown',raw=$('#nc-phone').value,course=$('#nc-course').value,platform=$('#nc-pl').value,city=$('#nc-city').value||null,note=$('#nc-note').value.trim();
@@ -536,8 +537,10 @@ async function ncSave(){
   if(!platform){toast('Pick the channel');$('#nc-pl').focus();return}
   const agent=isMgr()?$('#nc-ag').value:S.me.id;if(!agent){toast('Pick the agent');$('#nc-ag').focus();return}
   const dup=await ncCheckDup();
-  const ok=await guard(async()=>{const l=await Q(S.sb.from('leads').insert({name,phone,city,course,platform,status:'New',agent_id:agent,assigned_at:nowISO(),created_by:S.me.id}).select('id').single());
-    await Q(S.sb.from('lead_events').insert({lead_id:l.id,type:'created',by:S.me.id,comment:note||null,data:{platform,course,agent_id:agent,manual:true,...(dup&&dup.length?{also_with:dup[0].agent}:{})}}))},dup&&dup.length?'Client added ✓ (the number is also with '+dup[0].agent+')':'Client added ✓');
+  const ok=await guard(async()=>{
+    if(dup&&dup.length){const {data:n,error}=await S.sb.rpc('claim_lead',{p_phone:phone,p_agent:agent,p_name:name,p_course:course,p_platform:platform,p_city:city,p_note:note||null});if(error)throw error;if(n>0)return true}
+    const l=await Q(S.sb.from('leads').insert({name,phone,city,course,platform,status:'New',agent_id:agent,assigned_at:nowISO(),created_by:S.me.id}).select('id').single());
+    await Q(S.sb.from('lead_events').insert({lead_id:l.id,type:'created',by:S.me.id,comment:note||null,data:{platform,course,agent_id:agent,manual:true}}))},dup&&dup.length?'Client added ✓ (moved from the old agent)':'Client added ✓');
   if(ok){closeModal();loadView()}}
 /* ---- Round change log ---- */
 const LOG_F={status:'Status',location:'Place',group_id:'Group',name:'Name',phone:'Mobile',agent:'Agent',deposit:'Paid',plan:'Plan',notes:'Notes',booked_on:'Booked on',received_on:'Paid to',email:'Email',round:'Round',source:'Source'};
@@ -1172,6 +1175,10 @@ async function saveCall(id){
   if(st){const qv=$('#c-q').value;patch.status=st;patch.qualified=qv===''?l.qualified:qv==='1';patch.last_call_at=nowISO();patch.calls_count=(l.calls_count||0)+1;
     if(['Reserved','Not Interested'].includes(st)){patch.follow_up=null;patch.follow_up_at=null}if(st==='Reserved')patch.interest_group='reserved';patch.lost_reason=st==='Not Interested'?why:null;
     if(resv){patch.course=resv.course;if(resv.group_id)patch.group_id=resv.group_id}}
+  if(resv){const key=String(l.phone||'').replace(/\D/g,'').slice(-10);
+    const ex=key?await Q(S.sb.from('reservations').select('code,course,status').ilike('phone','%'+key)).catch(()=>[]):[];
+    const same=ex.find(r=>String(r.course||'').trim().toLowerCase()===String(resv.course||'').trim().toLowerCase()&&!['Refunded','Cancelled'].includes(r.status));
+    if(same){toast(`This client already has a reservation for ${resv.course} (${same.code}). Open it from Reservations instead of booking again.`);return}}
   const ok=await guard(async()=>{const proof=resv?await uploadProof('r-proof','res'):null;
     await Q(S.sb.from('leads').update(patch).eq('id',id));
     if(st)await addEvent(id,'call',{status:st,comment:cm,data:{qualified:patch.qualified??null,reason:why||undefined,follow_up:patch.follow_up,follow_up_at:patch.follow_up_at}});
@@ -1914,7 +1921,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=62;
+const APP_VER=64;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
