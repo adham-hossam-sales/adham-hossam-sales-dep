@@ -227,7 +227,7 @@ async function logout(){stopLive();if(S.modal?.type==='forcepw')closeModal();awa
 
 /* ================= admin-only pages & import/export ================= */
 const ADMIN_VIEWS=['import','refunds','calendar','attendance','interns','requests'];
-const ADMIN_ACTS=['res-xlsx','rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
+const ADMIN_ACTS=['res-xlsx','rr-xlsx','rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
 const ADMIN_SEL=ADMIN_ACTS.map(a=>`[data-act="${a}"]`).concat(['a[href="#import"]']).join(',');
 function viewAllowed(v){return isAdmin()||!ADMIN_VIEWS.includes(v)||(v==='refunds'&&S.me&&S.me.role==='finance')}
 function stripAdminOnly(el){if(!el||isAdmin())return;el.querySelectorAll(ADMIN_SEL).forEach(x=>x.remove())}
@@ -812,6 +812,37 @@ async function calAct(act,a,id){const C=calInit();
 }
 function confirmInline(a){if(a.dataset.sure)return true;a.dataset.sure='1';a.textContent='Click again to delete';setTimeout(()=>{if(a.isConnected){delete a.dataset.sure;a.textContent='Delete'}},4000);return false}
 
+/* ================= every export becomes a Google Sheet (admins only) =================
+   The workbook built for the export is sent to the "Sales Desk export" Apps Script on the owner's Google account,
+   which makes a new Google Sheet in Drive → "Sales Desk Exports" (same look as the Round sheets) and returns its link. */
+const GSHEET_URL_DEFAULT='https://script.google.com/macros/s/AKfycbyk4hErTmIq3ELVo9LKmQLSi_wYhFxYiMIhtqTKl-w-e7jBsKtw5qDRKNgiZKwf4FKE/exec';
+const gsheetUrl=()=>setting('gsheet_url',GSHEET_URL_DEFAULT)||'';
+function wbToPayload(wb,X,opt){X=X||XLSX;const hex=c=>{const v=c&&c.rgb?String(c.rgb).slice(-6):null;return v&&/^[0-9a-f]{6}$/i.test(v)?'#'+v:null};
+  return wb.SheetNames.map(name=>{const ws=wb.Sheets[name];if(!ws||!ws['!ref'])return {name,values:[['Nothing here']],header:false};const R=X.utils.decode_range(ws['!ref']);
+    const nr=R.e.r+1,nc=R.e.c+1,values=[],bg=[],fc=[],bold=[],ul=[],fmt=[];let anyS=false;const head=opt.header!==false;
+    for(let r=0;r<nr;r++){const v=[],b=[],f=[],w=[],u=[],z=[];for(let c=0;c<nc;c++){const cell=ws[X.utils.encode_cell({r,c})];let val='';
+        if(cell){val=cell.v==null?'':cell.v;if(cell.t==='d'&&val instanceof Date)val=val.toISOString().slice(0,10);if(typeof val==='boolean')val=val?'Yes':'No';
+          if(cell.l&&cell.l.Target&&/^https?:/.test(cell.l.Target))val='=HYPERLINK("'+String(cell.l.Target).replace(/"/g,'%22')+'","'+String(cell.v||'Open').replace(/"/g,"'")+'")';
+          else if(typeof val==='string'&&/^https?:\/\/\S+$/.test(val)&&val.length<1800)val='=HYPERLINK("'+val.replace(/"/g,'%22')+'","Open")';
+          const st=cell.s||{};if(!(head&&r===0)){const g=st.fill&&hex(st.fill.fgColor);const fo=st.font||{};if(g||hex(fo.color)||fo.bold||fo.underline)anyS=true;b.push(g);f.push(hex(fo.color));w.push(!!fo.bold);u.push(!!fo.underline)}else{b.push(null);f.push(null);w.push(false);u.push(false)}
+          z.push(typeof val==='number'&&cell.z&&cell.z!=='General'?String(cell.z):null)}
+        else{b.push(null);f.push(null);w.push(false);u.push(false);z.push(null)}
+        v.push(val)}values.push(v);bg.push(b);fc.push(f);bold.push(w);ul.push(u);fmt.push(z)}
+    const cols=ws['!cols']||[];const widths=cols.map(c=>c?Math.round(c.wpx||(c.wch?c.wch*8+10:0))||null:null);
+    const merges=(ws['!merges']||[]).map(m=>({r:m.s.r,c:m.s.c,rs:m.e.r-m.s.r+1,cs:m.e.c-m.s.c+1}));
+    return {name,values,fmt,header:head,widths,merges,...(anyS?{bg,fc,bold,underline:ul}:{})}})}
+async function gsheet(wb,file,opt={}){
+  if(!isAdmin()){toast('Only admins can export');return null}
+  const url=gsheetUrl();if(!url){toast('Google Sheets export is not connected yet. Ask the admin to finish the set-up.');return null}
+  const X=(await styledXlsx().catch(()=>null))||XLSX;const title=String(opt.title||file||'Sales Desk export').replace(/\.(xlsx|csv)$/i,'').replace(/[-_]+/g,' ').trim();
+  toast('Making the Google Sheet…');
+  const {data:{session}}=await S.sb.auth.getSession();
+  const res=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({access_token:session&&session.access_token,title,sheets:wbToPayload(wb,X,opt)})});
+  let j=null;try{j=await res.json()}catch(_){}
+  if(!j||!j.ok)throw new Error('Google Sheet was not made: '+((j&&j.error)||('HTTP '+res.status)));
+  const w=window.open(j.url,'_blank');
+  openModal(`${mhead('Google Sheet ready ✓')}<div class="mb"><p><b>${esc(title)}</b></p><p class="hint">It is saved in Google Drive → Sales Desk Exports.</p><p><a class="btn pri" href="${esc(j.url)}" target="_blank" rel="noopener">Open the Google Sheet ↗</a></p></div><div class="mf"><button class="btn ghost" data-act="close">Close</button></div>`);
+  if(w)setTimeout(()=>{},0);return j.url}
 /* ================= tidy Excel for reservations and refunds =================
    Header row in the brand colour, filters on every column, money as 1,234, and the transfer screenshot as a
    "View screenshot" link that opens the image (the link works for a year). */
@@ -835,7 +866,7 @@ async function tidyBook(sheets,file){const X=(await styledXlsx())||XLSX;const wb
     if(rows.length)ws['!autofilter']={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:rows.length,c:keys.length-1}})};
     ws['!views']=[{state:'frozen',xSplit:0,ySplit:1,topLeftCell:'A2'}];
     X.utils.book_append_sheet(wb,ws,sh.name)});
-  X.writeFile(wb,file)}
+  return gsheet(wb,file)}
 async function exportResXlsx(){const R=S.d.res||[];if(!R.length){toast('No reservations in this period');return}
   const ids=R.map(r=>r.id),pays=[];for(let i=0;i<ids.length;i+=150){const part=ids.slice(i,i+150);pays.push(...await all(()=>S.sb.from('reservation_payments').select('reservation_id,kind,amount,method,pay_date,proof_path,created_at').in('reservation_id',part).order('created_at')))}
   const U=await proofLinks(pays.map(p=>p.proof_path));
@@ -854,10 +885,10 @@ async function exportRefundsXlsx(){const L=S.d.rr||[];if(!L.length){toast('No re
   await tidyBook([{name:'Refunds',rows,money:['Paid before (EGP)','Requested (EGP)','Approved (EGP)'],links:['Transfer screenshot']}],'refunds-'+today()+'.xlsx');return rows.length}
 /* ================= daily Excel: every reservation and every refund of one day, with all the details ================= */
 function dayXlsxModal(){S.modal={type:'dayx'};
-  openModal(`${mhead('Day Excel: reservations + refunds')}<div class="mb">
+  openModal(`${mhead('Day Google Sheet: reservations + refunds')}<div class="mb">
    <div class="field"><label for="dx-day">Day</label><input type="date" class="inp" id="dx-day" value="${today()}" max="${today()}"></div>
    <div class="hint">One file with two sheets: <b>Reservations</b> (every booking made that day, with the price, cash or installments, the amount paid and a link to the transfer screenshot) and <b>Refunds</b> (every refund requested, reviewed or paid that day, with all its details). Screenshot links open the image and work for a year.</div>
-  </div><div class="mf"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="dx-go">Download Excel</button></div>`)}
+  </div><div class="mf"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="dx-go">Make Google Sheet</button></div>`)}
 async function dayXlsx(day,btn){
   const from=new Date(day+'T00:00:00'),to=new Date(from.getTime()+864e5);const a=from.toISOString(),b=to.toISOString();
   const dt=x=>x?new Date(x).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
@@ -963,7 +994,7 @@ async function loadRefunds(){
 }
 function refundsView(){
   const L=S.d.rr;const agent=asAgent();const fin=S.me.role==='finance';
-  const head=`<div class="head"><div><h1>${agent?'My refund requests':'Refunds'}</h1><div class="sub">${fin&&!isAdmin()?'Refunds the team leader approved. Send the money, attach the screenshot and mark it paid.':'A refund is a request: the sales person opens it from the reservation → the admin approves, rejects or turns it into a deferral → the money is sent and the screenshot attached.'}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Excel (reservations + refunds)</button>':''}${(isAdmin()||fin)&&L&&L.length?'<button class="btn" data-act="rr-xlsx">⬇ Export Excel</button>':''}</div>`;
+  const head=`<div class="head"><div><h1>${agent?'My refund requests':'Refunds'}</h1><div class="sub">${fin&&!isAdmin()?'Refunds the team leader approved. Send the money, attach the screenshot and mark it paid.':'A refund is a request: the sales person opens it from the reservation → the admin approves, rejects or turns it into a deferral → the money is sent and the screenshot attached.'}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Google Sheet (reservations + refunds)</button>':''}${(isAdmin()||fin)&&L&&L.length?'<button class="btn" data-act="rr-xlsx">⬇ Google Sheet</button>':''}</div>`;
   if(!L)return head+'<div class="card"><span class="spin"></span></div>';
   const by=s=>L.filter(q=>q.status===s);const sum=(a,k)=>a.reduce((t,q)=>t+(+q[k]||0),0);
   const m0=today().slice(0,7);const paidM=L.filter(q=>q.status==='Paid'&&(q.pay_date||'').slice(0,7)===m0);const late=L.filter(rrLate);
@@ -1292,7 +1323,7 @@ function resView(){
   const R0=S.d.res;const mgr=isMgr();const R=R0?(S.resf.due?R0.filter(r=>resBalance(r).over>0):R0):null;
   const active=R0?R0.filter(r=>!['Cancelled'].includes(r.status)):[];const rev=active.reduce((s,r)=>s+(+r.amount||0),0);const noGroup=active.filter(r=>!r.group_id&&r.status==='Active').length;
   const refunded=(R0||[]).reduce((s,r)=>s+(+r.refunded||0),0);const due=(R0||[]).map(resBalance).filter(b=>b.over>0);const dueSum=due.reduce((s,b)=>s+b.over,0);
-  return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Excel (reservations + refunds)</button>':''}${R0&&R0.length?'<button class="btn" data-act="res-xlsx">⬇ Export Excel</button>':''}</div>
+  return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Google Sheet (reservations + refunds)</button>':''}${R0&&R0.length?'<button class="btn" data-act="res-xlsx">⬇ Google Sheet</button>':''}</div>
   <div class="kpis">${kpi('Reservations',active.filter(r=>r.status==='Active').length)}${kpi('Collected (net)',egp(rev))}${kpi('Avg per client',egp(active.length?rev/active.length:0))}${kpi('Refunded',egp(refunded))}${kpi('Refunds due (overpaid)',due.length,due.length?egp(dueSum):'',due.length>0)}${kpi('Not in a group yet',noGroup,'',noGroup>0)}</div>
   <div class="row"><select class="inp" data-ch="resf.status" id="rs-st"><option value="">All statuses</option>${Object.keys(RSTATUS).map(s=>`<option ${S.resf.status===s?'selected':''}>${s}</option>`).join('')}</select>
    ${mgr?`<select class="inp ar" data-ch="resf.agent" id="rs-ag"><option value="">All agents</option>${filterAgents().map(a=>`<option value="${a.id}" ${S.resf.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}
@@ -1499,7 +1530,7 @@ function internsView(){
   if(!all)return '<div class="empty"><span class="spin"></span></div>';
   const list=all.filter(i=>(!f.st||i.status===f.st)&&(!q||(i.name||'').toLowerCase().includes(q)||(i.phone||'').includes(q)));
   const c=k=>all.filter(i=>i.status===k).length;const avg=all.length?(all.reduce((s,i)=>s+i.attempts.filter(a=>a.result!=='noshow').length,0)/all.length).toFixed(1):'—';
-  return `<div class="head"><div><h1>Interviews</h1><div class="sub">Students who finished a course and are interviewing for the internship (which includes the sales track)</div></div><div class="sp"></div><button class="btn" data-act="in-xlsx">Export Excel</button><button class="btn pri" data-act="in-new">+ New applicant</button></div>
+  return `<div class="head"><div><h1>Interviews</h1><div class="sub">Students who finished a course and are interviewing for the internship (which includes the sales track)</div></div><div class="sp"></div><button class="btn" data-act="in-xlsx">⬇ Google Sheet</button><button class="btn pri" data-act="in-new">+ New applicant</button></div>
   <div class="kpis">${kpi('All applicants',all.length)}${kpi('Under review',c('pending'))}${kpi('Accepted',c('accepted'))}${kpi('Rejected',c('rejected'))}${kpi('Avg. interviews attended',avg)}</div>
   <div class="row"><input class="inp" id="in-q" data-in="inq" placeholder="Search by name or number…" value="${esc(f.q)}" style="flex:2;min-width:180px">
    <div class="tabs">${[['','All'],['pending','Under review'],['accepted','Accepted'],['rejected','Rejected']].map(([k,t])=>`<button data-act="in-st" data-k="${k}" class="${f.st===k?'on':''}">${t}</button>`).join('')}</div></div>
@@ -1566,7 +1597,7 @@ function exportInternsXlsx(){
   const log=[];all.forEach(i=>(i.attempts||[]).forEach((a,k)=>log.push({'Applicant':i.name,'Mobile':i.phone||'','Course':i.course||'','Interview #':k+1,'Date':fd(a.date),'Interviewer':a.interviewer||'','Result':RESULTS[a.result]?.t||a.result,'Comments':a.comment||'','Current decision':ISTATUS[i.status]?.t||i.status})));
   log.sort((a,b)=>a['Applicant'].localeCompare(b['Applicant'])||a['Interview #']-b['Interview #']);
   XLSX.utils.book_append_sheet(wb,sheet(log),'Interview log');
-  XLSX.writeFile(wb,'interviews-'+today()+'.xlsx');toast('Excel file downloaded ✓');
+  gsheet(wb,'interviews-'+today()).catch(e=>toast(errMsg(e)));
 }
 
 /* ================= rounds (private sheets) ================= */
@@ -1667,7 +1698,7 @@ function roundSheetView(D){
   
   const pick=locPickOptions(D,r);const cell=(e,k)=>{const v=e[k];if(k==='location'&&!splitLoc(v).place)return `<select class="inp locpick" data-act="noop" data-ch="rd-loc" data-id="${e.id}" aria-label="Choose the group"><option value="">— Choose group —</option>${pick.map(l=>{const g=S.groups.find(x=>x.id===matchGroup(r.name,l));const st=g?seatOf(g):{};return `<option value="${esc(l)}" ${st.full?'disabled':''}>${esc(l)}${st.full?' · FULL':st.cap?` · ${st.left} left`:''}</option>`}).join('')}<option value="__other">Other (type it)…</option></select>`;if(k==='status')return `<span class="rst" style="background:${RST[v]?.bd||'#999'}"></span>${esc(v)}`;if(k==='deposit')return v==null?'':nf(v);if(k==='paid_more'){const m=entryMoney(e,D.pays);return `${m.more?`<b>${nf(m.more)}</b>`:''}${m.remain==null?'':m.remain>0?` <span class="s" style="color:#b45309">left ${nf(m.remain)}</span>`:` <span class="s" style="color:#15803d">✓ paid</span>`}`}return esc(v??'')};
   return `<div class="head"><div><div class="hint"><a href="#rounds" data-act="rd-back">← All rounds</a></div><h1>${esc(r.name)}</h1><div class="sub">${esc(r.region)}${r.course?' · '+esc(r.course):''} · <b>${plural(nIn,'student')} attending</b>${nOut?` · ${nOut} not attending`:''} · ${esc(r.status)}</div></div><div class="sp"></div>
-   <button class="btn" data-act="rd-edit-round" data-id="${r.id}">Round settings</button><button class="btn" data-act="rd-log">Changes</button><button class="btn" data-act="rd-sync">Sync from Google Sheet</button><button class="btn" data-act="rd-xlsx">Export Excel</button><button class="btn pri" data-act="rd-add">+ Add student</button></div>
+   <button class="btn" data-act="rd-edit-round" data-id="${r.id}">Round settings</button><button class="btn" data-act="rd-log">Changes</button><button class="btn" data-act="rd-sync">Sync from Google Sheet</button><button class="btn" data-act="rd-xlsx">⬇ Google Sheet</button><button class="btn pri" data-act="rd-add">+ Add student</button></div>
   <div class="tabs"><button data-act="rd-tab" data-k="all" class="${S.rd.tab==='all'?'on':''}">All groups · ${nIn}</button>${noneIn?`<button data-act="rd-tab" data-k="_none" class="tab-warn ${S.rd.tab==='_none'?'on':''}">⚠ ${NONE_LBL} · ${noneIn}</button>`:''}${tabs.map(t=>`<button data-act="rd-tab" data-k="${esc(t.key)}" class="ar ${S.rd.tab===t.key?'on':''}" dir="auto" title="${t.n-(t['Withdrawn']||0)-(t['Deferred out']||0)-(t['Later start']||0)} attending of ${t.n}">${esc(t.label)} · ${t.n-(t['Withdrawn']||0)-(t['Deferred out']||0)-(t['Later start']||0)}</button>`).join('')}</div>
   ${S.rd.tab==='all'?`<div class="sumtabs"><button class="${S.rd.sum!=='ag'?'on':''}" data-act="rd-sum" data-k="gr">By group</button><button class="${S.rd.sum==='ag'?'on':''}" data-act="rd-sum" data-k="ag">By agent</button></div>${S.rd.sum==='ag'?agSum:summary}`:''}${S.rd.tab==='_none'?`<div class="note">These students are in ${esc(r.name)} but haven't chosen a place / time yet. Pick their group from the list in the Group column, or open the row. When sales puts the reservation in a group, the row moves to its group here by itself.</div>`:''}
   <div class="row"><input class="inp" data-in="rdq" id="rd-q" placeholder="Search name, mobile, email, notes…" value="${esc(S.rd.q)}" style="max-width:320px">
@@ -1790,7 +1821,7 @@ async function styledXlsx(){if(XLSXS)return XLSXS;const old=window.XLSX;try{awai
 const AR_DIG=n=>String(n).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
 async function exportRoundXlsx(){
   if(S.rd&&S.rd.round&&(setting('round_sync',{})||{})[S.rd.round]){toast('Getting the latest from the Google Sheet…');try{for(let i=0;i<30&&S._asBusy;i++)await new Promise(r=>setTimeout(r,1000));await autoSyncRounds(true);await loadRounds()}catch(e){console.warn(e)}}
-  const D=S.d.rounds;const r=D.rounds.find(x=>x.id===S.rd.round);if(!r)return;toast('Preparing the Excel file…');
+  const D=S.d.rounds;const r=D.rounds.find(x=>x.id===S.rd.round);if(!r)return;toast('Preparing…');
   const X=await styledXlsx();const XL=X||XLSX;
   /* people who started in this round and were deferred on: they now live in a later round, but the sheet keeps them here in orange */
   let moved=[];const n=rnum(r.name);
@@ -1822,7 +1853,7 @@ async function exportRoundXlsx(){
   else{G.tabs.forEach(t=>XL.utils.book_append_sheet(wb,build(block(D.ents.filter(e=>G.tabOf(e)===t.key)),false),nm(t.label)));
   if(G.none.length)XL.utils.book_append_sheet(wb,build(block(G.none),false),nm(NONE_LBL))}
 
-  XL.writeFile(wb,r.name.replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')+'-'+today()+'.xlsx');toast(X?'Excel file downloaded ✓':'Excel file downloaded (colours could not load this time)');
+  await gsheet(wb,r.name+' '+today(),{header:false});
 }
 /* --- sync a round from its Google Sheet tab: values + row colours → status; updates, adds, never deletes --- */
 const SYNC_COL={'00FFFF':'Deferred in','FF9900':'Deferred out','FF0000':'Withdrawn','38761D':'Later start'};
@@ -1921,7 +1952,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=64;
+const APP_VER=65;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2112,7 +2143,7 @@ async function roundsClick(act,a,id){
     /* one person = one row: the student moves to the new round with all their details, and leaves this one */
     if(await guard(()=>Q(S.sb.from('round_entries').update({round_id:to,status:'Deferred in',group_id:null,location:null,notes:[e.notes,'تأجيل من '+from.name].filter(Boolean).join(' / '),updated_at:nowISO(),updated_by:S.me.id}).eq('id',e.id)),'Moved to '+tgt.name+' ✓')){closeModal();loadView()}}
   else if(act==='rd-pay-save'){a.disabled=true;await saveRoundPay(+id);a.disabled=false}
-  else if(act==='rd-xlsx')exportRoundXlsx();
+  else if(act==='rd-xlsx')exportRoundXlsx().catch(e=>toast(errMsg(e)));
   else if(act==='rd-sync')syncModal();
   else if(['sy-load','sy-prev','sy-go'].includes(act))syncAct(act);
   else if(act==='rd-log')roundLogModal();
@@ -2778,9 +2809,9 @@ document.addEventListener('click',async e=>{
   else if(act==='proof-attach'){e.stopPropagation();proofAttachModal(a.dataset.t,a.dataset.id)}
   else if(act==='proof-attach-save'){a.disabled=true;await saveProofAttach();a.disabled=false}
   else if(act==='day-xlsx'){dayXlsxModal()}
-  else if(act==='dx-go'){const d=$('#dx-day').value;if(!d){toast('Pick the day');return}a.disabled=true;const r=await guard(()=>dayXlsx(d,a));a.disabled=false;if(r){closeModal();toast(`Downloaded: ${r.res} reservations · ${r.rf} refunds`)}}
-  else if(act==='res-xlsx'){a.disabled=true;const n=await guard(()=>exportResXlsx());a.disabled=false;if(n)toast(`Downloaded ${n} reservations ✓`)}
-  else if(act==='rr-xlsx'){a.disabled=true;const n=await guard(()=>exportRefundsXlsx());a.disabled=false;if(n)toast(`Downloaded ${n} refunds ✓`)}
+  else if(act==='dx-go'){const d=$('#dx-day').value;if(!d){toast('Pick the day');return}a.disabled=true;const r=await guard(()=>dayXlsx(d,a));a.disabled=false;if(r)toast(`Google Sheet: ${r.res} reservations · ${r.rf} refunds`)}
+  else if(act==='res-xlsx'){a.disabled=true;const n=await guard(()=>exportResXlsx());a.disabled=false;if(n)toast(`${n} reservations ✓`)}
+  else if(act==='rr-xlsx'){a.disabled=true;const n=await guard(()=>exportRefundsXlsx());a.disabled=false;if(n)toast(`${n} refunds ✓`)}
   else if(act==='res-csv'){const R=S.d.res||[];csvDownload('reservations-'+today()+'.csv',[['Contract','Client','Phone','Agent','Course','Group','Attendance','Price','Paid (net)','Refunded','Refund due','Remaining','First payment','Method','Date','Status'],...R.map(r=>{const b=resBalance(r);return [r.code,r.client_name,r.phone,pname(r.agent_id),r.course,r.group_id?groupName(r.group_id):'',r.attendance,r.price??'',r.amount,r.refunded||0,b.over||'',b.remain||'',r.payment,r.method,r.res_date,r.status]})])}
   // reports
   else if(act==='rep-add')reportModal(null);
@@ -2838,7 +2869,7 @@ document.addEventListener('click',async e=>{
   else if(act==='of-del'){const o=(S.offers||[]).find(x=>x.id===+a.dataset.id);if(o&&confirm('Delete the offer "'+(o.title||o.course)+'"? Reservations already made keep their price.')&&await guard(()=>Q(S.sb.from('course_offers').delete().eq('id',o.id)),'Offer deleted')){await loadRef();render()}}
   else if(act==='ins-by'){S.ins.by=a.dataset.k;render()}
   else if(act==='ins-open'){const id=+a.dataset.id;S.ins.open=S.ins.open===id?null:id;render()}
-  else if(act==='bk-xls')backupXls(a.dataset.d);
+  else if(act==='bk-xls')backupXls(a.dataset.d).catch(e=>toast(errMsg(e)));
   else if(act==='bk-now'){if(await guard(()=>S.sb.rpc('take_backup').then(r=>{if(r.error)throw r.error}),'Backup saved ✓')){await loadBackups();render()}}
   else if(act==='nc-save')ncSave();
   else if(act==='course-new'){if(await guard(()=>Q(S.sb.from('courses').insert({name:'New course '+(S.courses.length+1)})),'Course added — rename it and save')){await loadRef();render()}}
