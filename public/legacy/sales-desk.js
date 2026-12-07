@@ -527,7 +527,7 @@ function newClientModal(){
 let NC_T=null;
 async function ncCheckDup(){const v=$('#nc-phone');const box=$('#nc-dup');if(!v||!box)return null;const ph=normPhone(v.value);if(!ph){box.style.display='none';return null}
   try{const {data,error}=await S.sb.rpc('lead_phone_owner',{p:ph});if(error)throw error;
-    if(data&&data.length){box.style.display='';box.innerHTML=`⚠ This number is already in the system with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}, added ${esc(fmtDay(dayOf(data[0].created_at)))}).`;return data}
+    if(data&&data.length){box.style.display='';box.innerHTML=`⚠ This number is already in the system with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}, added ${esc(fmtDay(dayOf(data[0].created_at)))}). You can still add it.`;return data}
     box.style.display='none';return []}catch(e){return null}}
 async function ncSave(){
   const name=$('#nc-name').value.trim()||'Unknown',raw=$('#nc-phone').value,course=$('#nc-course').value,platform=$('#nc-pl').value,city=$('#nc-city').value||null,note=$('#nc-note').value.trim();
@@ -535,9 +535,9 @@ async function ncSave(){
   if(!course){toast('Pick the course');$('#nc-course').focus();return}
   if(!platform){toast('Pick the channel');$('#nc-pl').focus();return}
   const agent=isMgr()?$('#nc-ag').value:S.me.id;if(!agent){toast('Pick the agent');$('#nc-ag').focus();return}
-  const dup=await ncCheckDup();if(dup&&dup.length){toast('This number is already in the system — search for it in Leads');return}
+  const dup=await ncCheckDup();
   const ok=await guard(async()=>{const l=await Q(S.sb.from('leads').insert({name,phone,city,course,platform,status:'New',agent_id:agent,assigned_at:nowISO(),created_by:S.me.id}).select('id').single());
-    await Q(S.sb.from('lead_events').insert({lead_id:l.id,type:'created',by:S.me.id,comment:note||null,data:{platform,course,agent_id:agent,manual:true}}))},'Client added ✓');
+    await Q(S.sb.from('lead_events').insert({lead_id:l.id,type:'created',by:S.me.id,comment:note||null,data:{platform,course,agent_id:agent,manual:true,...(dup&&dup.length?{also_with:dup[0].agent}:{})}}))},dup&&dup.length?'Client added ✓ (the number is also with '+dup[0].agent+')':'Client added ✓');
   if(ok){closeModal();loadView()}}
 /* ---- Round change log ---- */
 const LOG_F={status:'Status',location:'Place',group_id:'Group',name:'Name',phone:'Mobile',agent:'Agent',deposit:'Paid',plan:'Plan',notes:'Notes',booked_on:'Booked on',received_on:'Paid to',email:'Email',round:'Round',source:'Source'};
@@ -1914,7 +1914,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=61;
+const APP_VER=62;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
