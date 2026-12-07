@@ -82,6 +82,7 @@ async function saveProofAttach(){const m=S.modal;const el=$('#pa-file');if(!el.f
 const pct=(a,b)=>b?Math.round(a*1000/b)/10+'%':'—';
 const plural=(n,w)=>nf(n)+' '+w+(n===1?'':'s');
 const daysBetween=(a,b)=>Math.round((parseD(b)-parseD(a))/864e5)+1;
+const enDigits=s=>String(s||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 function normPhone(raw){
   if(raw==null)return null;
   let s=String(raw).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/\D/g,'');
@@ -136,11 +137,11 @@ function matchGroup(roundName,location){const {place,sched}=splitLoc(location);i
   const gs=(S.groups||[]).filter(g=>locKey(g.name)===locKey(roundName)&&splitLoc(g.location).place===place);
   if(gs.length===1)return gs[0].id;const m=gs.filter(g=>AR(g.schedule)===sched);return m.length===1?m[0].id:null}
 async function loadRef(){
-  const [profiles,settings,courses,groups]=await Promise.all([
+  const [profiles,settings,courses,groups,,offers]=await Promise.all([
     Q(S.sb.from('profiles').select('*').order('name')),Q(S.sb.from('settings').select('*')),
-    Q(S.sb.from('courses').select('*').order('name')),Q(S.sb.from('groups').select('*').order('start_date',{ascending:false,nullsFirst:false}))]);
-  S.profiles=Object.fromEntries(profiles.map(p=>[p.id,p]));setTimeout(applyBrand);S.settings=Object.fromEntries(settings.map(s=>[s.key,s.value]));S.courses=courses;S.groups=groups;await loadSeats();
-  try{S.offers=await Q(S.sb.from('course_offers').select('*').order('starts',{ascending:false}))}catch(e){S.offers=[]}
+    Q(S.sb.from('courses').select('*').order('name')),Q(S.sb.from('groups').select('*').order('start_date',{ascending:false,nullsFirst:false})),
+    loadSeats(),Q(S.sb.from('course_offers').select('*').order('starts',{ascending:false})).catch(()=>[])]);
+  S.profiles=Object.fromEntries(profiles.map(p=>[p.id,p]));setTimeout(applyBrand);S.settings=Object.fromEntries(settings.map(s=>[s.key,s.value]));S.courses=courses;S.groups=groups;S.offers=offers||[];
 }
 const setting=(k,def)=>S.settings[k]!=null?S.settings[k]:def;
 const brand=()=>Object.assign({name:'Sales Department',sub:'Adham Hossam',logo:''},S.brandPub||{},S.settings.brand||{});
@@ -162,10 +163,11 @@ const groupName=id=>{const g=S.groups.find(x=>x.id===id);return g?`${g.name}${g.
 async function boot(){
   if(!CFG.SUPABASE_URL||!CFG.SUPABASE_ANON_KEY||!window.supabase){S.fatal=!window.supabase?"Couldn't load the app libraries. Check your internet connection and reload.":'Sales Desk is not connected to its database yet. Fill SUPABASE_URL and SUPABASE_ANON_KEY in config.js.';render();return}
   S.sb=supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
-  try{const {data}=await S.sb.from('settings').select('value').eq('key','brand').maybeSingle();if(data)S.brandPub=data.value}catch(_){}
+  /* the brand and the saved session are fetched together to save a round trip */
+  const [br,{data:{session}}]=await Promise.all([S.sb.from('settings').select('value').eq('key','brand').maybeSingle().then(r=>r,()=>({})),S.sb.auth.getSession()]);
+  if(br&&br.data)S.brandPub=br.data.value;
   applyBrand();
   S.sb.auth.onAuthStateChange((ev,session)=>{if(ev==='SIGNED_OUT'){S.session=null;S.me=null;render()}});
-  const {data:{session}}=await S.sb.auth.getSession();
   if(session){S.session=session;await enter()}else{await checkAdmin();render()}
 }
 async function checkAdmin(){try{const {data}=await S.sb.rpc('has_admin');S.hasAdmin=!!data}catch(_){S.hasAdmin=true}}
@@ -173,15 +175,17 @@ async function enter(){
   S.booting=true;render();
   try{
     const uid=S.session.user.id;
+    /* own profile and the reference data load together; the reference data is used only once the account checks pass */
+    const refP=loadRef().then(()=>null,e=>e);
     const {data:me,error}=await S.sb.from('profiles').select('*').eq('id',uid).maybeSingle();
     if(error)throw error;
     if(!me){S.authMsg="This account doesn't have access to this system. Ask your admin to add you.";await S.sb.auth.signOut();S.booting=false;await checkAdmin();render();return}
     if(!me.active){S.authMsg='Your account has been deactivated. Contact your admin.';await S.sb.auth.signOut();S.booting=false;render();return}
-    S.me=me;await loadRef();S.me=S.profiles[uid]||me;
+    S.me=me;const refErr=await refP;if(refErr)await loadRef();S.me=S.profiles[uid]||me;
     const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='finance'?'refunds':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
   }catch(e){console.error(e);S.authMsg=errMsg(e)}
   S.booting=false;render();loadView();checkReminders(true);
-  if(!S._asTimer)S._asTimer=setInterval(()=>autoSyncRounds().catch(()=>{}),5*60e3);setTimeout(()=>autoSyncRounds().catch(()=>{}),8000);
+  if(!S._asTimer)S._asTimer=setInterval(()=>autoSyncRounds().catch(()=>{}),5*60e3);setTimeout(()=>autoSyncRounds().catch(()=>{}),45000);
   if(S.me&&S.me.must_change_pw)forcePwModal();
 }
 function forcePwModal(){S.modal={type:'forcepw'};openModal(`<div class="mh"><h2>Choose your own password</h2></div><div class="mb"><p>Welcome <b class="ar">${esc(S.me.name)}</b>! You signed in with a starter password. Pick a new password only you know before you continue.</p><div class="field"><label for="fp-1">New password (8+ characters)</label><input class="inp" id="fp-1" type="password" autocomplete="new-password" autofocus></div><div class="field"><label for="fp-2">Type it again</label><input class="inp" id="fp-2" type="password" autocomplete="new-password"></div></div><div class="mf"><button class="btn pri" data-act="fp-save">Save password</button><button class="btn" data-act="logout">Sign out</button></div>`)}
@@ -447,8 +451,11 @@ function leadsQuery(sel,opts){
   if(f.course)qb=qb.eq('course',f.course);
   if(f.platform)qb=qb.eq('platform',f.platform);
   if(f.agent)qb=f.agent==='none'?qb.is('agent_id',null):qb.eq('agent_id',f.agent);
-  const q=f.q.trim().replace(/[%,()*]/g,'');
-  if(q){const d=q.replace(/\D/g,'').replace(/^0/,'');qb=qb.or(`name.ilike.*${q}*`+(d.length>=4?`,phone.ilike.*${d}*`:''))}
+  const q=enDigits(f.q).trim().replace(/[%,()*]/g,'');
+  if(q){const full=normPhone(q);
+    /* a complete mobile number: exact match on the saved formats (fast, uses the phone index) */
+    if(full&&/^[\d\s+\-]+$/.test(q)){const core=full.slice(3);qb=qb.in('phone',[full,'0'+core,core,'20'+core])}
+    else{const d=q.replace(/\D/g,'').replace(/^0/,'');qb=qb.or(`name.ilike.*${q}*`+(d.length>=4?`,phone.ilike.*${d}*`:''))}}
   return qb;
 }
 async function loadDue(agent){let q=S.sb.from('leads').select('*').or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).order('follow_up').limit(100);
@@ -1720,10 +1727,24 @@ const SYNC_F=['booked_on','ref','name','phone','deposit','received_on','agent','
 const XST={'Deferred in':'00FFFF','Deferred out':'FF9900','Refunded':'FF9900','Withdrawn':'FF0000','Later start':'38761D'};
 /* the colour a cell gets by the sheet's own rules; anything else is a one-off highlight kept in cell_colors */
 const baseCellColor=(status,ci,v)=>XST[status]||(ci===0&&v[0]?'B6D7A8':ci===10&&v[10]?'A4C2F4':'FFFFFF');
+/* Google Sheets are downloaded and read in a background worker, so the page does not freeze while a big sheet is read.
+   The worker sends back only what the round readers use: columns A–P, each cell's value, text and fill colour. */
+const SHEET_WORKER=`importScripts('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+function lean(wb){const Sh={};for(const n of wb.SheetNames){const ws=wb.Sheets[n];const o={};if(ws){if(ws['!ref'])o['!ref']=ws['!ref'];for(const k in ws){if(k[0]==='!')continue;const m=k.match(/^[A-Z]+/);if(!m||m[0].length>1||m[0]>'P')continue;const c=ws[k];const rgb=c&&c.s&&c.s.fgColor&&c.s.fgColor.rgb;if(c.t==='z'&&!rgb)continue;const x={t:c.t};if(c.v!==undefined)x.v=c.v;if(c.w!==undefined)x.w=c.w;if(rgb)x.s={fgColor:{rgb}};o[k]=x}}Sh[n]=o}return {SheetNames:wb.SheetNames,Sheets:Sh}}
+onmessage=async e=>{const {id,url}=e.data;try{const r=await fetch(url);if(!r.ok){postMessage({id,error:'open'});return}const wb=XLSX.read(await r.arrayBuffer(),{type:'array',cellStyles:true});postMessage({id,json:JSON.stringify(lean(wb))})}catch(err){postMessage({id,error:String(err&&err.message||err)})}}`;
+let _shW=null,_shN=0;const _shCb={};
+function sheetWorker(){if(_shW)return _shW;if(typeof Worker==='undefined')return null;try{_shW=new Worker(URL.createObjectURL(new Blob([SHEET_WORKER],{type:'text/javascript'})));
+  _shW.onmessage=e=>{const cb=_shCb[e.data.id];if(cb){delete _shCb[e.data.id];cb(e.data)}};
+  _shW.onerror=()=>{Object.values(_shCb).forEach(cb=>cb({error:'worker'}));Object.keys(_shCb).forEach(k=>delete _shCb[k]);try{_shW.terminate()}catch(_){}_shW=false}}catch(e){_shW=false}return _shW}
+async function readBookInWorker(src){const w=sheetWorker();if(!w)return null;const id=++_shN;const r=await new Promise(ok=>{_shCb[id]=ok;w.postMessage({id,url:src})});
+  if(r.error==='open')throw new Error('Could not open the sheet. Make sure "Anyone with the link" can view it.');if(r.error)return null;return JSON.parse(r.json)}
 async function fetchSheetBook(url){const id=(String(url).match(/\/d\/([\w-]+)/)||[])[1];if(!id)throw new Error('That does not look like a Google Sheets link');
   S._books=S._books||{};if(S._books[id])return S._books[id];
-  const r=await fetch(`https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`);if(!r.ok)throw new Error('Could not open the sheet. Make sure "Anyone with the link" can view it.');
-  const wb=XLSX.read(await r.arrayBuffer(),{type:'array',cellStyles:true});S._books[id]=wb;return wb}
+  const src=`https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`;
+  let wb=null;try{wb=await readBookInWorker(src)}catch(e){throw e}
+  if(!wb){const r=await fetch(src);if(!r.ok)throw new Error('Could not open the sheet. Make sure "Anyone with the link" can view it.');
+    wb=XLSX.read(await r.arrayBuffer(),{type:'array',cellStyles:true})}
+  S._books[id]=wb;return wb}
 function cellTxt(x){if(!x)return '';if(x.t==='n'&&(x.w==null||/e[+-]/i.test(x.w)))return Number.isInteger(x.v)?String(x.v):String(x.v);return x.w??String(x.v??'')}
 function readSyncTab(wb,tab){const ws=wb.Sheets[tab];if(!ws||!ws['!ref'])return [];const R=XLSX.utils.decode_range(ws['!ref']);const out=[];let day=null,n=0;
   for(let r=R.s.r;r<=R.e.r;r++){const raw=[];for(let c=0;c<12;c++){const x=ws[XLSX.utils.encode_cell({r,c})];raw.push(x?(cellTxt(x)):'')}
@@ -1798,10 +1819,12 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
 const APP_VER=55;
+/* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
+function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
   /* an older copy of the app left open in another tab reloads itself instead of syncing with old rules */
   try{const v=await Q(S.sb.from('settings').select('value').eq('key','app_version').maybeSingle());const want=v?+v.value:0;if(want>APP_VER){location.reload();return}if(want<APP_VER)await Q(S.sb.from('settings').upsert([{key:'app_version',value:APP_VER}]))}catch(e){}
-  try{const f=await Q(S.sb.from('settings').select('value').eq('key','round_sync').maybeSingle());if(f&&f.value)S.settings.round_sync=f.value}catch(e){}if(!force&&Date.now()-(S._asLast||0)<4*60e3)return;
+  try{const f=await Q(S.sb.from('settings').select('value').eq('key','round_sync').maybeSingle());if(f&&f.value)S.settings.round_sync=f.value}catch(e){}if(!force&&Date.now()-Math.max(S._asLast||0,lsSyncAt())<4*60e3)return;
   try{const n=await applyRequests();if(n&&S.view==='requests'&&!S.modal)loadView()}catch(e){console.warn('requests',e)}
   /* once everything lives in the system, the Google Sheets are not read any more */
   if(setting('sheets_off',false)===true)return;
@@ -1815,7 +1838,7 @@ async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
       for(const t of wb.SheetNames.filter(n=>/^round\s*\d+$/i.test(n.trim())&&!tabs.has(n))){if(rounds.some(r=>locKey(r.name)===locKey(t)&&m[r.id]))continue;
         const r=await ensureRound(t.trim(),'Cairo');if(sib&&!r.course)await Q(S.sb.from('rounds').update({course:sib.course}).eq('id',r.id));const x=await syncOneRound(r.id,{url,tab:t},r.name);made.push(t);if(x)add+=x.add}}catch(e){console.warn('round discover',e)}}
     if(add||upd||made.length){if(made.length||add)toast(`Rounds updated from Google Sheets: ${add} new${upd?', '+upd+' updated':''}${made.length?' · new round '+made.join(', '):''}`);if(S.view==='rounds'&&!S.modal)loadView()}}
-  finally{S._asLast=Date.now();S._asBusy=false}}
+  finally{S._asLast=Date.now();try{localStorage.setItem('sd_sync_at',String(S._asLast))}catch(_){}S._asBusy=false}}
 function syncModal(){const D=S.d.rounds;const cur=S.rd.round?D.rounds.find(x=>x.id===S.rd.round):null;const src=cur?(setting('round_sync',{})[cur.id]||{}):{};
   S.modal={type:'rsync'};
   openModal(`${mhead('Sync from the Google Sheet')}<div class="mb">
