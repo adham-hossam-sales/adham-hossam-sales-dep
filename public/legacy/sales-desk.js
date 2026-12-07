@@ -125,7 +125,10 @@ function csvDownload(name,rows){
 
 /* ================= data helpers ================= */
 async function Q(p){const {data,error,count}=await p;if(error)throw error;return count!=null?{data,count}:data}
-async function all(build){let out=[],from=0;for(;;){const {data,error}=await build().range(from,from+999);if(error)throw error;out=out.concat(data||[]);if(!data||data.length<1000)break;from+=1000;if(from>200000)break}return out}
+/* every row of a query, 1000 at a time: the first page alone, then 4 pages at once (in order) while pages come back full */
+async function all(build){const P=1000,B=4;let out=[];const first=await build().range(0,P-1);if(first.error)throw first.error;out=first.data||[];if(out.length<P)return out;
+  for(let from=P;from<=200000;from+=B*P){const rs=await Promise.all(Array.from({length:B},(_,i)=>build().range(from+i*P,from+i*P+P-1)));
+    for(const {data,error} of rs){if(error)throw error;out=out.concat(data||[]);if(!data||data.length<P)return out}}return out}
 function errMsg(e){const m=(e&&(e.message||e.error_description))||String(e);
   if(/row-level security|permission denied/i.test(m))return "You don't have permission to do that.";
   if(/duplicate key.*daily_reports/i.test(m))return 'There is already a report for that day.';
@@ -297,16 +300,18 @@ async function loadView(){
 /* ================= dashboard ================= */
 async function loadDash(){
   const [from,to]=periodRange();
-  const [leads,calls,res,reps]=await Promise.all([
+  /* everything the dashboard needs is fetched at the same time */
+  const cnt=q=>Q(q).then(r=>r.count||0);
+  const [leads,calls,res,reps,pending,fu,myNew,wait]=await Promise.all([
     all(()=>S.sb.from('leads').select('id,agent_id,status,course,platform,created_at,lost_reason').gte('created_at',startISO(from)).lt('created_at',endISO(to)).order('created_at')),
     all(()=>{let q=S.sb.from('lead_events').select('lead_id,by,status,at').eq('type','call').gte('at',startISO(from)).lt('at',endISO(to)).order('at');if(S.me.role==='agent')q=q.eq('by',S.me.id);return q}),
     all(()=>S.sb.from('reservations').select('agent_id,amount,course,res_date,status').gte('res_date',from).lte('res_date',to).neq('status','Cancelled').order('res_date')),
-    Q(S.sb.from('daily_reports').select('agent_id').eq('report_date',today()))]);
-  const pending=isMgr()?await Q(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New')):{count:0};
-  const fu=await Q(fuScope(S.sb.from('leads').select('id',{count:'exact',head:true})).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")'));
-  S.d.dash={from,to,leads,calls,res,reps,pending:pending.count||0,fu:fu.count||0,
-    myNew:S.me.role==='agent'?(await Q(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New'))).count:0};
-  try{S.d.dash.wait=await loadWait()}catch(e){console.warn('wait',e)}
+    Q(S.sb.from('daily_reports').select('agent_id').eq('report_date',today())),
+    isMgr()?cnt(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New')):0,
+    cnt(fuScope(S.sb.from('leads').select('id',{count:'exact',head:true})).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")')),
+    S.me.role==='agent'?cnt(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New')):0,
+    loadWait().catch(e=>{console.warn('wait',e);return undefined})]);
+  S.d.dash={from,to,leads,calls,res,reps,pending,fu,myNew,wait};
 }
 function dashView(){
   const D=S.d.dash;if(!D)return '<div class="empty"><span class="spin"></span></div>';
