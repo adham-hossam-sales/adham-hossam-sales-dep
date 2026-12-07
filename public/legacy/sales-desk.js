@@ -52,6 +52,10 @@ const CLOSED_ST=['Reserved','Not Interested'];
 /* a follow-up is due when its time has come (or, with no time, its day has come) and nobody has logged a call since it was set */
 const fuDue=l=>!!l&&!CLOSED_ST.includes(l.status)&&(l.follow_up_at?new Date(l.follow_up_at)<=new Date():!!l.follow_up&&l.follow_up<=today());
 const fuLabel=l=>l.follow_up_at?(dayOf(l.follow_up_at)===today()?'Today ':fmtDay(dayOf(l.follow_up_at))+' ')+fmtTime(l.follow_up_at):l.follow_up?fmtDay(l.follow_up):'';
+/* Call Later / Follow-ups only count for leads given to an agent on or after this day (Settings key "fu_from").
+   Leads given before it keep their status but do not show in Call later, Follow-ups or the reminders. */
+const FU_FROM_DEFAULT='2026-12-07';
+const fuScope=q=>q.gte('assigned_at',startISO(setting('fu_from',FU_FROM_DEFAULT)));
 const dueOr=()=>`follow_up_at.lte.${new Date().toISOString()},and(follow_up_at.is.null,follow_up.lte.${today()})`;
 /* a small mark next to the client's name: ⏰ for call-backs, a red dot for follow-ups */
 const fuMark=l=>{if(CLOSED_ST.includes(l.status)||!(l.follow_up||l.follow_up_at))return '';const due=fuDue(l),cl=l.status==='Call Later';
@@ -258,7 +262,7 @@ function remBar(){const R=S.rem;if(!R||!R.n||R.hidden===R.sig)return '';
    ${canAsk?'<button class="btn sm" data-act="rem-alerts">Turn on pop-up alerts</button>':''}<button class="btn sm pri" data-act="rem-open">Show them</button><button class="btn sm" data-act="rem-hide" aria-label="Hide until a new one is due">Hide</button></div>`}
 async function checkReminders(force){
   if(!S.me||!S.sb||S.me.role==='ops'||S.me.role==='finance'||(isMentorRole(S.me.role)&&!S.me.takes_calls)||S.me.active===false)return;
-  let list;try{list=await Q(S.sb.from('leads').select('id,name,phone,status,follow_up,follow_up_at').eq('agent_id',S.me.id).or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).limit(50))}catch(e){console.warn(e);return}
+  let list;try{list=await Q(fuScope(S.sb.from('leads').select('id,name,phone,status,follow_up,follow_up_at').eq('agent_id',S.me.id)).or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).limit(50))}catch(e){console.warn(e);return}
   const old=S.rem||{seen:new Set()};const seen=old.seen||new Set();const fresh=list.filter(l=>!seen.has(l.id+'|'+(l.follow_up_at||l.follow_up)));
   fresh.forEach(l=>seen.add(l.id+'|'+(l.follow_up_at||l.follow_up)));
   const sig=list.map(l=>l.id).join(',');S.rem={n:list.length,list,seen,sig,hidden:old.hidden};
@@ -299,7 +303,7 @@ async function loadDash(){
     all(()=>S.sb.from('reservations').select('agent_id,amount,course,res_date,status').gte('res_date',from).lte('res_date',to).neq('status','Cancelled').order('res_date')),
     Q(S.sb.from('daily_reports').select('agent_id').eq('report_date',today()))]);
   const pending=isMgr()?await Q(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New')):{count:0};
-  const fu=await Q(S.sb.from('leads').select('id',{count:'exact',head:true}).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")'));
+  const fu=await Q(fuScope(S.sb.from('leads').select('id',{count:'exact',head:true})).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")'));
   S.d.dash={from,to,leads,calls,res,reps,pending:pending.count||0,fu:fu.count||0,
     myNew:S.me.role==='agent'?(await Q(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New'))).count:0};
   try{S.d.dash.wait=await loadWait()}catch(e){console.warn('wait',e)}
@@ -442,8 +446,8 @@ async function syncPr(rid,src,roundName){const wb=await fetchSheetBook(src.url);
 function leadsQuery(sel,opts){
   let qb=S.sb.from('leads').select(sel,opts);const f=S.f;const [from,to]=periodRange();
   if(f.tab==='new')qb=qb.eq('status','New');
-  else if(f.tab==='fu')qb=qb.lte('follow_up',today()).not('status','in','("Reserved","Not Interested")');
-  else if(f.tab==='later')qb=qb.eq('status','Call Later');
+  else if(f.tab==='fu')qb=fuScope(qb).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")');
+  else if(f.tab==='later')qb=fuScope(qb).eq('status','Call Later');
   else if(f.tab==='res')qb=qb.eq('status','Reserved');
   else if(f.tab==='stale')qb=staleQ(qb);
   if(f.tab==='all'&&!f.q.trim())qb=qb.gte('created_at',startISO(from)).lt('created_at',endISO(to));
@@ -458,7 +462,7 @@ function leadsQuery(sel,opts){
     else{const d=q.replace(/\D/g,'').replace(/^0/,'');qb=qb.or(`name.ilike.*${q}*`+(d.length>=4?`,phone.ilike.*${d}*`:''))}}
   return qb;
 }
-async function loadDue(agent){let q=S.sb.from('leads').select('*').or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).order('follow_up').limit(100);
+async function loadDue(agent){let q=fuScope(S.sb.from('leads').select('*')).or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).order('follow_up').limit(100);
   if(asAgent())q=q.eq('agent_id',S.me.id);else if(agent)q=agent==='none'?q.is('agent_id',null):q.eq('agent_id',agent);
   const f=S.f;if(f.course)q=q.eq('course',f.course);if(f.platform)q=q.eq('platform',f.platform);return await Q(q)}
 async function loadLeads(){
