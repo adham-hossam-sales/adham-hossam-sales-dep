@@ -14,6 +14,7 @@ function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents);
     if (body.action === 'reserve') return out(reserveToSheet(body));
+    if (body.action === 'mark') return out(markRed(body));
     if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
@@ -253,4 +254,46 @@ function writeTable(kind, r, x) {
   const phoneTxt = ph.length === 10 ? '0' + ph : String(r.phone || '');
   ws.getRange(pos.row, 2, 1, 12).setValues([[today, (r.client_name || 'Unknown'), phoneTxt, agent, method, Number(r.amount) || '', r.price != null ? Number(r.price) : '', type, place, r.email || '', '', comment]]);
   return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: pos.row }] };
+}
+
+
+/* ================= refund / withdrawal → the client's row turns red in every round sheet =================
+   body: { access_token, reservation_id } (anyone who can see that reservation) or { access_token, phone, email } (admins only); why: 'refund' | 'withdraw' */
+function markRed(b) {
+  const a = whoAmI(b.access_token);
+  let phone = b.phone, email = b.email;
+  if (b.reservation_id) {
+    const rs = JSON.parse(UrlFetchApp.fetch(SB_URL + '/rest/v1/reservations?select=phone,email&id=eq.' + encodeURIComponent(b.reservation_id), { headers: a.h, muteHttpExceptions: true }).getContentText() || '[]');
+    if (!rs.length) throw new Error('Reservation not found');
+    phone = rs[0].phone; email = rs[0].email;
+  } else if (a.me.role !== 'admin') throw new Error('Not allowed');
+  const ph = digits10(phone); const em = String(email || '').trim().toLowerCase();
+  if (ph.length !== 10 && em.indexOf('@') < 1) throw new Error('No phone or email to look for');
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  const hits = [];
+  try {
+    Object.keys(SHEETS).forEach(function (k) {
+      const ss = SpreadsheetApp.openById(SHEETS[k]);
+      ss.getSheets().forEach(function (ws) {
+        const nm = ws.getName(); if (/^(summary|lists)$/i.test(nm)) return;
+        const table = k !== 'marketing'; const first = table ? 2 : 1; const last = ws.getLastRow(); if (last < first) return;
+        const width = table ? 13 : 11;
+        const v = ws.getRange(first, 1, last - first + 1, Math.max(width, 11)).getDisplayValues();
+        for (let i = 0; i < v.length; i++) {
+          const phs = String(v[i][3]).split(/[\/,&]/).map(digits10);
+          const hit = (ph.length === 10 && phs.indexOf(ph) >= 0) || (em.indexOf('@') > 0 && String(v[i][10]).toLowerCase().indexOf(em) >= 0);
+          if (!hit) continue;
+          const row = first + i;
+          ws.getRange(row, 1, 1, width).setBackground('#ff0000');
+          if (table) {
+            const lists = ss.getSheetByName('Lists'); const st = lists ? lists.getRange(2, 5, 59, 1).getDisplayValues().map(function (x) { return String(x[0]).trim(); }) : [];
+            const want = b.why === 'withdraw' ? 'Cancelled' : 'Refund';
+            if (st.indexOf(want) >= 0) ws.getRange(row, 12).setValue(want);
+          }
+          hits.push(ss.getName() + ' / ' + nm + ' row ' + row);
+        }
+      });
+    });
+  } finally { lock.releaseLock(); }
+  return { ok: true, hits: hits };
 }

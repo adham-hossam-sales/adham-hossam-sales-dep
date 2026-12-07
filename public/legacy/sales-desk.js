@@ -193,6 +193,7 @@ async function enter(){
     if(!me){S.authMsg="This account doesn't have access to this system. Ask your admin to add you.";await S.sb.auth.signOut();S.booting=false;await checkAdmin();render();return}
     if(!me.active){S.authMsg='Your account has been deactivated. Contact your admin.';await S.sb.auth.signOut();S.booting=false;render();return}
     S.me=me;const refErr=await refP;if(refErr)await loadRef();S.me=S.profiles[uid]||me;
+    if(!S._asTimer)S._asTimer=setInterval(()=>autoSyncRounds().catch(()=>{}),5*60e3);
     const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='finance'?'refunds':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
   }catch(e){console.error(e);S.authMsg=errMsg(e)}
   S.booting=false;render();loadView();checkReminders(true);startLive();
@@ -826,6 +827,13 @@ async function pushResToSheet(id,x,quiet){
     if(!quiet)toast(d.length&&d.every(t=>t.skipped)?'This number is already in the round sheet, so it was not added again':'Added to the round Google Sheet ✓');return true}
   catch(e){console.error(e);try{await S.sb.rpc('mark_res_sheet',{p_id:id,p_ok:false,p_note:'Not in the sheet: '+(e.message||e)})}catch(_){}
     toast('The reservation is saved, but it did not reach the Google Sheet: '+(e.message||e));return false}}
+/* refund request / withdrawal → the client's row turns red in every round Google Sheet */
+async function markSheetRed(p,why){
+  try{const {data:{session}}=await S.sb.auth.getSession();
+    const res=await fetch(gsheetUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'mark',access_token:session&&session.access_token,why,...p})});
+    const j=await res.json().catch(()=>null);if(!j||!j.ok)throw new Error((j&&j.error)||('HTTP '+res.status));
+    toast(j.hits.length?`Marked red in the round sheet ✓ (${j.hits.length} row${j.hits.length>1?'s':''})`:'This client was not found in the round sheets to mark red');return j.hits}
+  catch(e){console.error(e);toast('Could not mark the row red in the Google Sheet: '+(e.message||e));return null}}
 /* ================= every export becomes a Google Sheet (admins only) =================
    The workbook built for the export is sent to the "Sales Desk export" Apps Script on the owner's Google account,
    which makes a new Google Sheet in Drive → "Sales Desk Exports" (same look as the Round sheets) and returns its link. */
@@ -947,6 +955,7 @@ async function applyOneRequest(q){const {e,why}=await rqEntry(q);if(!e)return {r
   const grp=async id=>id?await Q(S.sb.from('groups').select('*').eq('id',id).maybeSingle()):null;const gl=g=>[g.location,g.schedule].filter(Boolean).join(' ');
   if(q.kind==='withdraw'){await Q(S.sb.from('round_entries').update({status:'Withdrawn',source:'request',status_set_at:now,status_set_by:S.me.id,
       notes:note('سحب'+(q.reason?': '+q.reason:'')+(q.refund_method?' · الفلوس ترجع على '+q.refund_method+' '+(q.refund_number||'')+' باسم '+(q.refund_name||''):''))}).eq('id',e.id));
+    markSheetRed({phone:e.phone,email:e.email},'withdraw');
     return 'Marked Withdrawn in '+r.name}
   if(q.kind==='transfer'){const g=await grp(q.to_group_id);if(!g)return {review:'The new group no longer exists'};
     await Q(S.sb.from('round_entries').update({group_id:g.id,location:gl(g),source:'request',notes:note('اتحول من '+(e.location||'—')+' لـ '+gl(g))}).eq('id',e.id));
@@ -1085,7 +1094,7 @@ async function rrAct(act,a,id){
   if(act==='rr-pay'){const q=rrById(id);if(q)rrPayModal(q);return}
   if(act==='rr-save'){const m=S.modal;const amt=+$('#rr-amt').value;const why=$('#rr-why').value.trim(),ph=$('#rr-phone').value.trim(),nm=$('#rr-name').value.trim();
     if(!(amt>0)){toast('Enter the amount');return}if(!why){toast('Write why the client wants a refund');return}if(!ph||!nm){toast('Write the number and the name the money goes back to');return}
-    a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_request',{p_res:m.res.id,p_kind:$('#rr-kind').value,p_amount:amt,p_why:why,p_method:$('#rr-meth').value,p_phone:normPhone(ph)||ph,p_name:nm})),'Refund request sent to your team leader ✓');a.disabled=false;if(ok)await rrReload();return}
+    a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_request',{p_res:m.res.id,p_kind:$('#rr-kind').value,p_amount:amt,p_why:why,p_method:$('#rr-meth').value,p_phone:normPhone(ph)||ph,p_name:nm})),'Refund request sent to your team leader ✓');a.disabled=false;if(ok){markSheetRed({reservation_id:m.res.id},'refund');await rrReload()}return}
   if(act==='rr-approve'||act==='rr-reject'||act==='rr-defer'){const amt=+$('#rv-amt').value;const note=$('#rv-note').value.trim();
     if(act!=='rr-approve'&&!note){toast('Write a note');return}
     a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_review',{p_id:+id,p_action:act.slice(3),p_amount:act==='rr-approve'?amt:null,p_note:note||null})),act==='rr-approve'?'Approved ✓ Finance will send it':act==='rr-defer'?'Marked as deferred ✓ Move the client in Rounds':'Rejected');a.disabled=false;if(ok)await rrReload();return}
@@ -1968,7 +1977,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=67;
+const APP_VER=68;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2742,7 +2751,7 @@ document.addEventListener('change',async e=>{
   else if(k==='mr-d'){mrRefresh()}
   else if(k==='att-who'){S.att.who=el.value;render()}
   else if(k==='att-month'){S.att.month=el.value||today().slice(0,7);S.d.att=null;loadView()}
-  else if(k==='res-status'){await guard(()=>Q(S.sb.from('reservations').update({status:el.value}).eq('id',el.dataset.id)),'Status updated ✓');loadView()}
+  else if(k==='res-status'){const ok=await guard(()=>Q(S.sb.from('reservations').update({status:el.value}).eq('id',el.dataset.id)),'Status updated ✓');if(ok&&['Refunded','Cancelled'].includes(el.value))markSheetRed({reservation_id:el.dataset.id},el.value==='Cancelled'?'withdraw':'refund');loadView()}
 });
 document.addEventListener('click',async e=>{
   const a=e.target.closest('[data-act]');if(!a)return;
