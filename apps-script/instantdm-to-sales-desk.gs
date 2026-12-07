@@ -6,12 +6,12 @@
  * (Import Leads → Automatic distribution). A number that is already in the system goes back
  * to the agent who has it, as a new call.
  *
- * "New numbers" = the rows added after the last row this script sent from that tab. After sending,
- * the rows are coloured light purple so everyone can see they were given out. (Colour alone is not used
- * to find new rows, because Google Sheets copies the colour of the row above onto new rows.)
+ * "New numbers" = the rows added after the last row this script sent from that tab.
+ * READ-ONLY: this script never writes, colours or deletes anything in the sheet. It only reads the rows
+ * and remembers (in Script properties last_<tab>) the last row it sent.
  *
  * One-time setup (Extensions → Apps Script in the InstantDM sheet):
- *   1. Paste this file.
+ *   1. Paste this file as SalesDeskPush.gs (do NOT replace Code.gs: that is the InstantDM link).
  *   2. Project Settings (gear) → Script properties → add two properties:
  *        SUPABASE_ANON_KEY = the public key from lib/config.js in the website code
  *        INBOX_TOKEN       = the token from Supabase (table app_secrets, key inbox_token)
@@ -35,7 +35,6 @@ const START = {
   'مش محدد الكورس': 1678,
 };
 const COLS = 9;                 // A:I  التاريخ | يوزر | الاسم | الرقم | الكورس | CRM | بيانات خام | طريقة التواصل | المنصة
-const DONE_COLOR = '#d9d2e9';   // light purple = sent to the system
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Sales Desk')
@@ -88,7 +87,6 @@ function sendNewNumbers() {
         });
       });
       if (rows.length) pushRows(token, rows);
-      sh.getRange(from + 1, 1, n, COLS).setBackground(DONE_COLOR);
       props.setProperty('last_' + tab, String(last));
       report.push(tab + ': ' + rows.length);
     }
