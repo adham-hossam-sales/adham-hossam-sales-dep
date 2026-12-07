@@ -12,14 +12,13 @@
  *
  * One-time setup (Extensions → Apps Script in the InstantDM sheet):
  *   1. Paste this file.
- *   2. Project Settings (gear) → Script properties → add INBOX_TOKEN = the token from Supabase
- *      (table app_secrets, key inbox_token).
+ *   2. Project Settings (gear) → Script properties → add two properties:
+ *        SUPABASE_ANON_KEY = the public key from lib/config.js in the website code
+ *        INBOX_TOKEN       = the token from Supabase (table app_secrets, key inbox_token)
  *   3. Choose the function "setup" at the top and press Run once; allow the permissions.
  */
 
 const SUPABASE_URL = 'https://iullsdhjaifrqhoymwkf.supabase.co';
-// public key (the same one the website uses); the token above is what lets this script add numbers
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml1bGxzZGhqYWlmcnFob3ltd2tmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNDUxNDgsImV4cCI6MjExMDYyMTE0OH0.vxGtFm45QlANu3wZxwPXL0k51w9AYBMmGoQ9M6tzDsg';
 
 // tab → course in the system ('graphic' = Graphic Empire or Video Editing, from the course column)
 const TABS = {
@@ -51,14 +50,15 @@ function setup() {
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('sendNewNumbers').timeBased().everyDays(1).atHour(13).nearMinute(30)
     .inTimezone('Africa/Cairo').create();
-  const token = PropertiesService.getScriptProperties().getProperty('INBOX_TOKEN');
-  return token ? 'Ready: runs every day 1:15–1:45 PM Cairo time.' : 'Trigger made. Add INBOX_TOKEN in Script properties.';
+  const p = PropertiesService.getScriptProperties();
+  const token = p.getProperty('INBOX_TOKEN') && p.getProperty('SUPABASE_ANON_KEY');
+  return token ? 'Ready: runs every day 1:15–1:45 PM Cairo time.' : 'Trigger made. Add SUPABASE_ANON_KEY and INBOX_TOKEN in Script properties.';
 }
 
 function sendNewNumbers() {
   const props = PropertiesService.getScriptProperties();
   const token = props.getProperty('INBOX_TOKEN');
-  if (!token) throw new Error('Add INBOX_TOKEN in Project Settings → Script properties');
+  if (!token || !props.getProperty('SUPABASE_ANON_KEY')) throw new Error('Add SUPABASE_ANON_KEY and INBOX_TOKEN in Project Settings → Script properties');
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -100,11 +100,12 @@ function sendNewNumbers() {
 }
 
 function pushRows(token, rows) {
+  const key = PropertiesService.getScriptProperties().getProperty('SUPABASE_ANON_KEY');
   for (let i = 0; i < rows.length; i += 200) {
     const res = UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/rpc/inbox_push', {
       method: 'post',
       contentType: 'application/json',
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY },
+      headers: { apikey: key, Authorization: 'Bearer ' + key },
       payload: JSON.stringify({ p_token: token, p_rows: rows.slice(i, i + 200) }),
       muteHttpExceptions: true,
     });
