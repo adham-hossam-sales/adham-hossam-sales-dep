@@ -70,10 +70,12 @@ function makeBook(b, who) {
       ws.setFrozenRows(1);
       if (nr > 1 && !(sh.merges && sh.merges.length)) { try { rg.createFilter(); } catch (e) {} }
     } else if (sh.frozen) ws.setFrozenRows(sh.frozen);
-    ws.autoResizeColumns(1, nc);
-    for (let c = 1; c <= nc; c++) ws.setColumnWidth(c, Math.min(380, ws.getColumnWidth(c) + 24));
-    (sh.widths || []).forEach(function (w, c) { if (w) ws.setColumnWidth(c + 1, Math.min(420, Math.max(60, w))); });
-    ws.setRightToLeft(false);
+    // column widths: the ones sent by the Sales Desk (one call per run of equal widths), otherwise Sheets' auto-fit
+    const W = sh.widths || [];
+    if (W.some(function (w) { return w; })) {
+      let c = 0;
+      while (c < nc) { const w = Math.min(420, Math.max(60, W[c] || 100)); let e = c; while (e + 1 < nc && Math.min(420, Math.max(60, W[e + 1] || 100)) === w) e++; ws.setColumnWidths(c + 1, e - c + 1, w); c = e + 1; }
+    } else ws.autoResizeColumns(1, nc);
   });
   return ss;
 }
