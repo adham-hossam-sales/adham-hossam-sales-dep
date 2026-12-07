@@ -13,6 +13,8 @@ function doGet() { return out({ ok: true, ready: true }); }
 function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents);
+    if (body.action === 'reserve') return out(reserveToSheet(body));
+    if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
     return out({ ok: true, url: ss.getUrl(), id: ss.getId() });
@@ -88,4 +90,160 @@ function pad(m, nr, nc, dflt) {
     outm.push(row);
   }
   return outm;
+}
+
+
+/* ================= Reservations → the round Google Sheets =================
+   Marketing → "System New Round N" (no header; main round tab + the place tab after it),
+   PR → "Reservations - PR R9", Graphic / Editing → "Reservations - Graphic R10 & Editing R4" (header row, Lists tab).
+   A number that is already in the tab is never written twice. */
+const SHEETS = {
+  marketing: '10zaud_mBrQkD8cbfAiKd6ddH_auDrQBbQ3Nvaue2iRs',
+  pr: '1rw6KtWNM8RouPUSFNjL2e3QfAQLV63ZWoXkJ7hLwUY8',
+  graphic: '1TcW-pb7CyDy8KgcFM7sIIgut4lOaBfcK-rkZ8TxKQyk'
+};
+// how each sales agent is written in the Marketing round sheet (copied from the sheet itself)
+const AGENT_AR = {
+  'abdullah': 'عبدالله ‏‪01037984025‬‏', 'omar zein': 'عمر‏ ‪01107069891‬‏',
+  'omnia': 'امنية ‏‪01050461433‬‏', 'mayada': 'ميادة ‏‪01035837489‬‏',
+  'zeina': 'زينة ‏‪01020700134‬‏', 'ehsan': 'احسان ‏‪01035995416‬‏',
+  'omar azzam': 'عمر عزام ‏‪01034969485‬‏', 'nada': 'ندى ‪01034795839‬‏',
+  'alaa': 'الاء محمود 01080394006‬‏', 'asser': 'اسر 01096796826', 'marwa': 'مروة ‏‪01042706248‬‏',
+  'kholoud': 'خلود ‏‪01013546298‬‏', 'yousef': 'يوسف صلاح ‏‪01034962688‬‏',
+  'nour': 'نور ‏‪01080316147‬‏'
+};
+const LOC_EN = [[/مصر\s*الجديد/, 'Masr El Gedida'], [/المهندسين|mohand/i, 'Mohandseen'], [/الدق[يى]|dokki/i, 'Dokki'],
+  [/التجمع|tagamo/i, 'Tagamoa'], [/مدين[ةه]\s*نصر|nasr/i, 'Nasr City'], [/[اأ]ونلاين|online/i, 'Online']];
+
+function norm(s) { return String(s || '').replace(/[‎‏‪-‮]/g, '').replace(/[ىي]/g, 'ي').replace(/[ةه]/g, 'ه').replace(/[أإآ]/g, 'ا').replace(/\s+/g, ' ').trim().toLowerCase(); }
+function digits10(s) { const d = String(s || '').replace(/\D/g, ''); return d.slice(-10); }
+function agentKey(name) { const n = norm(name); if (/^omar\s+azzam/.test(n)) return 'omar azzam'; if (/^omar/.test(n)) return 'omar zein'; return n.split(' ')[0]; }
+
+function whoAmI(tok) {
+  if (!tok) throw new Error('Not signed in');
+  const h = { apikey: SB_ANON, Authorization: 'Bearer ' + tok };
+  const u = UrlFetchApp.fetch(SB_URL + '/auth/v1/user', { headers: h, muteHttpExceptions: true });
+  if (u.getResponseCode() !== 200) throw new Error('Not signed in');
+  const id = JSON.parse(u.getContentText()).id;
+  const p = JSON.parse(UrlFetchApp.fetch(SB_URL + '/rest/v1/profiles?select=name,role,active&id=eq.' + encodeURIComponent(id), { headers: h, muteHttpExceptions: true }).getContentText() || '[]');
+  if (!p.length || p[0].active === false) throw new Error('Not allowed');
+  return { h: h, me: p[0] };
+}
+
+function probe() {
+  const outp = {};
+  Object.keys(SHEETS).forEach(function (k) {
+    try { const ss = SpreadsheetApp.openById(SHEETS[k]); const f = DriveApp.getFileById(SHEETS[k]);
+      const meMail = DriveApp.getRootFolder().getOwner().getEmail().toLowerCase();
+      const owner = f.getOwner() ? f.getOwner().getEmail().toLowerCase() : '';
+      const eds = f.getEditors().map(function (u) { return u.getEmail().toLowerCase(); });
+      outp[k] = { title: ss.getName(), tabs: ss.getSheets().map(function (x) { return x.getName(); }), me: meMail, owner: owner, canEdit: owner === meMail || eds.indexOf(meMail) >= 0 };
+    } catch (e) { outp[k] = { error: String(e.message || e) }; }
+  });
+  return { ok: true, sheets: outp };
+}
+
+// body: { access_token, reservation_id, row: { kind, round, location, agent, offer } }
+function reserveToSheet(b) {
+  const a = whoAmI(b.access_token);
+  const rs = JSON.parse(UrlFetchApp.fetch(SB_URL + '/rest/v1/reservations?select=*&id=eq.' + encodeURIComponent(b.reservation_id), { headers: a.h, muteHttpExceptions: true }).getContentText() || '[]');
+  if (!rs.length) throw new Error('Reservation not found');
+  const r = rs[0], x = b.row || {};
+  if (Date.now() - new Date(r.created_at).getTime() > 7 * 86400000 && a.me.role !== 'admin') throw new Error('Only admins can resend old reservations');
+  const course = String(r.course || '');
+  const kind = /pr/i.test(course) ? 'pr' : /graphic/i.test(course) ? 'graphic' : /edit/i.test(course) ? 'editing' : 'marketing';
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    if (kind === 'marketing') return writeMarketing(r, x);
+    return writeTable(kind, r, x);
+  } finally { lock.releaseLock(); }
+}
+
+function roundNum(s) { const m = String(s || '').match(/(\d+)/); return m ? m[1] : null; }
+
+function findInsertRow(ws, firstDataRow) {
+  // first empty row (no name, no phone) from the top: keeps any section that sits under a gap (withdrawn people, black bar)
+  const last = Math.max(ws.getLastRow(), firstDataRow);
+  const v = ws.getRange(firstDataRow, 3, last - firstDataRow + 1, 2).getDisplayValues();
+  for (let i = 0; i < v.length; i++) if (!String(v[i][0]).trim() && !String(v[i][1]).trim()) return { row: firstDataRow + i, below: i < v.length - 1 };
+  return { row: last + 1, below: false };
+}
+function hasPhone(ws, col, firstDataRow, ph) {
+  const last = ws.getLastRow(); if (last < firstDataRow || !ph) return 0;
+  const v = ws.getRange(firstDataRow, col, last - firstDataRow + 1, 1).getDisplayValues();
+  for (let i = 0; i < v.length; i++) { const parts = String(v[i][0]).split(/[\/,&]/); for (let j = 0; j < parts.length; j++) if (digits10(parts[j]) === ph && ph.length === 10) return firstDataRow + i; }
+  return 0;
+}
+
+function writeMarketing(r, x) {
+  const ss = SpreadsheetApp.openById(SHEETS.marketing);
+  const tabs = ss.getSheets(); const names = tabs.map(function (t) { return t.getName(); });
+  const rname = String(x.round || r.round_name || ''); const n = roundNum(rname); const alex = /alex|اسكندر/i.test(rname);
+  const isRoundTab = function (nm) { return /round\s*\d+|alex\s*\d+|r\s*\d+/i.test(nm); };
+  let ri = -1;
+  for (let i = 0; i < names.length; i++) { const nm = names[i]; if (n && roundNum(nm) === n && (alex ? /alex/i.test(nm) : /round/i.test(nm))) { ri = i; break; } }
+  if (ri < 0) throw new Error('No tab for "' + rname + '" in ' + ss.getName());
+  const ph = digits10(r.phone);
+  const loc = String(x.location || '').trim();
+  // place tab: one of the tabs right after the round tab (before the next round tab) whose name starts with the place
+  let li = -1;
+  const lw = norm(loc).split(' ').slice(0, /^(مصر|مدينه|وسط)$/.test(norm(loc).split(' ')[0]) ? 2 : 1).join(' ');
+  if (lw) for (let i = ri + 1; i < names.length && !isRoundTab(names[i]); i++) { if (norm(names[i]).indexOf(lw) === 0) { li = i; break; } }
+  const locText = li >= 0 ? names[li].trim() : (loc || (/online/i.test(r.attendance || '') ? 'اونلاين' : ''));
+  const rd = r.res_date ? String(r.res_date).slice(0, 10).split('-') : null;
+  const dm = rd ? (Number(rd[2]) + '/' + Number(rd[1])) : Utilities.formatDate(new Date(), 'Africa/Cairo', 'd/M');
+  const paidTo = String(r.paid_to || '').replace(/\D/g, '');
+  const recv = /insta/i.test(r.method || '') ? 'IP/ ادهم' : /vodafone|vc/i.test(r.method || '') ? ('VC ' + (paidTo ? paidTo.replace(/^0/, '') : '')).trim() : String((r.method || '') + ' ' + (r.paid_to || '')).trim();
+  const agent = AGENT_AR[agentKey(x.agent)] || x.agent || '';
+  const plan = [r.plan || '', r.price != null ? r.price : ''].join(' ').trim();
+  const notes = [x.offer || '', r.notes && !/السيستم القديم/.test(r.notes) ? r.notes : ''].filter(String).join(' / ');
+  const phoneVal = ph.length === 10 && /^1/.test(ph) ? Number(ph) : (r.phone || '');
+  const done = [];
+  [ri, li].forEach(function (ti) {
+    if (ti < 0) return;
+    const ws = tabs[ti];
+    const dup = hasPhone(ws, 4, 1, ph);
+    if (dup) { done.push({ tab: names[ti], row: dup, skipped: 'already there' }); return; }
+    const pos = findInsertRow(ws, 1);
+    if (pos.below) ws.insertRowBefore(pos.row);
+    // the date shows once per day, on the first booking of that day
+    let lastDate = '';
+    if (pos.row > 1) { const av = ws.getRange(1, 1, pos.row - 1, 1).getDisplayValues(); for (let i = av.length - 1; i >= 0; i--) if (String(av[i][0]).trim()) { lastDate = String(av[i][0]).trim(); break; } }
+    const row = [lastDate === dm ? '' : dm, '', r.client_name && r.client_name !== 'Unknown' ? r.client_name : '', phoneVal, Number(r.amount) || '', recv, agent, locText, plan, notes, r.email || ''];
+    if (pos.row > 1) ws.getRange(pos.row - 1, 1, 1, 11).copyTo(ws.getRange(pos.row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    ws.getRange(pos.row, 1, 1, 11).setValues([row]);
+    done.push({ tab: names[ti], row: pos.row });
+  });
+  return { ok: true, sheet: ss.getName(), done: done };
+}
+
+function writeTable(kind, r, x) {
+  const ss = SpreadsheetApp.openById(kind === 'pr' ? SHEETS.pr : SHEETS.graphic);
+  const tabs = ss.getSheets(); const rname = String(x.round || r.round_name || ''); const n = roundNum(rname);
+  const want = kind === 'pr' ? /pr/i : kind === 'editing' ? /edit/i : /graphic/i;
+  let ws = null;
+  tabs.forEach(function (t) { const nm = t.getName(); if (!ws && want.test(nm) && (!n || roundNum(nm) === n)) ws = t; });
+  if (!ws) tabs.forEach(function (t) { if (!ws && want.test(t.getName())) ws = t; });
+  if (!ws) throw new Error('No ' + kind + ' tab in ' + ss.getName());
+  const ph = digits10(r.phone);
+  const dup = hasPhone(ws, 4, 2, ph);
+  if (dup) return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: dup, skipped: 'already there' }] };
+  // the dropdown lists of this sheet
+  const lists = ss.getSheetByName('Lists'); const L = lists ? lists.getRange(2, 1, 59, 5).getDisplayValues() : [];
+  const col = function (c) { return L.map(function (row) { return String(row[c]).trim(); }).filter(String); };
+  const pick = function (list, v) { const nv = norm(v); for (let i = 0; i < list.length; i++) if (norm(list[i]) === nv) return list[i]; for (let i = 0; i < list.length; i++) if (nv && norm(list[i]).split(' ')[0] === nv.split(' ')[0]) return list[i]; return ''; };
+  const agents = col(0), methods = col(1), types = col(2), places = col(3);
+  const k = agentKey(x.agent); let agent = pick(agents, k) || pick(agents, x.agent);
+  const method = /insta/i.test(r.method || '') ? pick(methods, 'Instapay') : /vodafone|vc/i.test(r.method || '') ? pick(methods, 'Vodafone Cash') : '';
+  const type = /قسط|inst/i.test(r.plan || '') ? pick(types, 'Installments') : /كاش|cash/i.test(r.plan || '') ? pick(types, 'Cash') : '';
+  let place = ''; const loc = String(x.location || ''); for (let i = 0; i < LOC_EN.length; i++) if (LOC_EN[i][0].test(loc)) { place = pick(places, LOC_EN[i][1]); break; }
+  if (!place && loc) place = pick(places, loc);
+  if (!place) place = /online/i.test(r.attendance || '') ? pick(places, 'Online') : pick(places, 'Not decided');
+  const paidTo = String(r.paid_to || '').trim();
+  const comment = [x.offer || '', method === 'Vodafone Cash' && paidTo ? 'VC ' + paidTo : '', !agent && x.agent ? 'Sales: ' + x.agent : '', loc && !place ? loc : '', r.notes && !/السيستم القديم/.test(r.notes) ? r.notes : ''].filter(String).join(' - ');
+  const pos = findInsertRow(ws, 2);
+  const today = new Date((r.res_date ? String(r.res_date).slice(0, 10) : Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd')) + 'T12:00:00');
+  const phoneTxt = ph.length === 10 ? '0' + ph : String(r.phone || '');
+  ws.getRange(pos.row, 2, 1, 12).setValues([[today, r.client_name && r.client_name !== 'Unknown' ? r.client_name : '', phoneTxt, agent, method, Number(r.amount) || '', r.price != null ? Number(r.price) : '', type, place, r.email || '', '', comment]]);
+  return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: pos.row }] };
 }

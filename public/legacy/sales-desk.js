@@ -196,7 +196,7 @@ async function enter(){
     const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='finance'?'refunds':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
   }catch(e){console.error(e);S.authMsg=errMsg(e)}
   S.booting=false;render();loadView();checkReminders(true);startLive();
-  if(!S._asTimer)S._asTimer=setInterval(()=>autoSyncRounds().catch(()=>{}),5*60e3);setTimeout(()=>autoSyncRounds().catch(()=>{}),45000);
+
   if(S.me&&S.me.must_change_pw)forcePwModal();
 }
 function forcePwModal(){S.modal={type:'forcepw'};openModal(`<div class="mh"><h2>Choose your own password</h2></div><div class="mb"><p>Welcome <b class="ar">${esc(S.me.name)}</b>! You signed in with a starter password. Pick a new password only you know before you continue.</p><div class="field"><label for="fp-1">New password (8+ characters)</label><input class="inp" id="fp-1" type="password" autocomplete="new-password" autofocus></div><div class="field"><label for="fp-2">Type it again</label><input class="inp" id="fp-2" type="password" autocomplete="new-password"></div></div><div class="mf"><button class="btn pri" data-act="fp-save">Save password</button><button class="btn" data-act="logout">Sign out</button></div>`)}
@@ -227,7 +227,7 @@ async function logout(){stopLive();if(S.modal?.type==='forcepw')closeModal();awa
 
 /* ================= admin-only pages & import/export ================= */
 const ADMIN_VIEWS=['import','refunds','calendar','attendance','interns','requests'];
-const ADMIN_ACTS=['res-xlsx','rr-xlsx','rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
+const ADMIN_ACTS=['res-sheet','res-xlsx','rr-xlsx','rd-sync','sy-load','sy-prev','sy-go','leads-csv','res-csv','rep-csv','in-xlsx','rd-import','rd-import-go','rd-xlsx','mt-fin-xls','att-csv','ab-xls','day-xlsx','dx-go','bk-xls','do-import'];
 const ADMIN_SEL=ADMIN_ACTS.map(a=>`[data-act="${a}"]`).concat(['a[href="#import"]']).join(',');
 function viewAllowed(v){return isAdmin()||!ADMIN_VIEWS.includes(v)||(v==='refunds'&&S.me&&S.me.role==='finance')}
 function stripAdminOnly(el){if(!el||isAdmin())return;el.querySelectorAll(ADMIN_SEL).forEach(x=>x.remove())}
@@ -245,8 +245,7 @@ function view(){
   const callNav=me.takes_calls?[['leads','My Leads'],['reservations','My Reservations'],['refunds','My Refunds']]:[];
   const navs=me.role==='mentor'?[['mentoring','My Groups'],...callNav]:me.role==='mentor_tl'?[['mentoring','Groups & Mentors'],...callNav]:me.role==='ops'?[['rounds','Rounds']]:me.role==='finance'?[['refunds','Refunds']]:me.role==='agent'?[['leads','My Leads'],['reports','Daily Reports'],['reservations','My Reservations'],['refunds','My Refunds'],['dashboard','My Numbers'],['attendance','My Shifts']]:
     me.role==='tl'?[['dashboard','Dashboard'],['daily','Daily Summary'],['insights','Insights'],['leads','Team Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['attendance','Shifts & Deductions']]:
-    [['dashboard','Dashboard'],['daily','Daily Summary'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['rounds','Rounds'],['requests','Deferrals & Withdrawals'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
-  if(me.role!=='admin'&&me.role!=='ops'&&me.role!=='finance'&&!isMentorRole(me.role)&&me.rounds_access)navs.push(['rounds','Rounds']);
+    [['dashboard','Dashboard'],['daily','Daily Summary'],['insights','Insights'],['leads','All Leads'],['import','Import Leads'],['reservations','Reservations'],['refunds','Refunds'],['reports','Daily Reports'],['interns','Interviews'],['requests','Deferrals & Withdrawals'],['attendance','Shifts & Deductions'],['team','Team & Accounts'],['config','Settings']];
   navs.push(['calendar','Calendar']);
   for(let i=navs.length-1;i>=0;i--)if(!viewAllowed(navs[i][0]))navs.splice(i,1);
   if(!navs.find(n=>n[0]===S.view))S.view=navs[0][0];
@@ -812,6 +811,21 @@ async function calAct(act,a,id){const C=calInit();
 }
 function confirmInline(a){if(a.dataset.sure)return true;a.dataset.sure='1';a.textContent='Click again to delete';setTimeout(()=>{if(a.isConnected){delete a.dataset.sure;a.textContent='Delete'}},4000);return false}
 
+/* ================= every reservation goes to its round Google Sheet =================
+   Marketing → "System New Round 42" (round tab + place tab), PR → "Reservations - PR R9", Graphic / Editing → "Reservations - Graphic R10 & Editing R4".
+   The Apps Script writes the row the same way the team does and never writes a number that is already in the tab. */
+function resSheetExtras(r){const g=r.group_id?S.groups.find(x=>x.id===r.group_id):null;
+  const o=offerFor(r.course,r.res_date);const offer=o&&r.price!=null&&(+o.cash_price===+r.price||+o.inst_price===+r.price)?(o.title||''):'';
+  return {round:g?g.name:(r.round_name||''),location:g?[g.location,g.schedule].filter(Boolean).join(' '):'',agent:pname(r.agent_id),offer}}
+async function pushResToSheet(id,x,quiet){
+  try{const {data:{session}}=await S.sb.auth.getSession();
+    const res=await fetch(gsheetUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'reserve',access_token:session&&session.access_token,reservation_id:id,row:x})});
+    const j=await res.json().catch(()=>null);if(!j||!j.ok)throw new Error((j&&j.error)||('HTTP '+res.status));
+    const d=(j.done||[]);const note=j.sheet+': '+d.map(t=>t.tab+(t.skipped?' (already there, row '+t.row+')':' row '+t.row)).join(' + ');
+    await S.sb.rpc('mark_res_sheet',{p_id:id,p_ok:true,p_note:note});
+    if(!quiet)toast(d.length&&d.every(t=>t.skipped)?'This number is already in the round sheet, so it was not added again':'Added to the round Google Sheet ✓');return true}
+  catch(e){console.error(e);try{await S.sb.rpc('mark_res_sheet',{p_id:id,p_ok:false,p_note:'Not in the sheet: '+(e.message||e)})}catch(_){}
+    toast('The reservation is saved, but it did not reach the Google Sheet: '+(e.message||e));return false}}
 /* ================= every export becomes a Google Sheet (admins only) =================
    The workbook built for the export is sent to the "Sales Desk export" Apps Script on the owner's Google account,
    which makes a new Google Sheet in Drive → "Sales Desk Exports" (same look as the Round sheets) and returns its link. */
@@ -1216,6 +1230,7 @@ async function saveCall(id){
     if(resv){const code='RES-'+today().replace(/-/g,'')+'-'+String(Math.floor(Math.random()*90000)+10000);
       const pf=priceFor(resv.course,resv.plan);const {amount:paid,agreed,...rest}=resv;const price=agreed||pf.price;rest.offer_id=pf.offer?pf.offer.id:null;
       const rr=await Q(S.sb.from('reservations').insert({...rest,price,code,lead_id:id,client_name:name,phone:l.phone,agent_id:l.agent_id||S.me.id,created_by:S.me.id}).select('id').single());
+      {const g=resv.group_id?S.groups.find(x=>x.id===resv.group_id):null;setTimeout(()=>pushResToSheet(rr.id,{round:g?g.name:(resv.round_name||''),location:g?[g.location,g.schedule].filter(Boolean).join(' '):'',agent:pname(l.agent_id||S.me.id),offer:pf.offer?(pf.offer.title||''):''}),300)}
       if(paid>0)await Q(S.sb.from('reservation_payments').insert({reservation_id:rr.id,kind:'payment',amount:paid,method:resv.method,note:resv.payment,proof_path:proof,by:S.me.id}));
       await addEvent(id,'reserved',{data:{...resv,code}});if(resv.group_id)await addEvent(id,'group_joined',{data:{group_id:resv.group_id}});}
     if(mv){await addEvent(id,'reassigned',{data:{from:l.agent_id,to:mv}});await Q(S.sb.from('leads').update({agent_id:mv,assigned_at:nowISO()}).eq('id',id))}
@@ -1331,7 +1346,7 @@ function resView(){
   <div class="tbl-wrap"><table class="cards"><thead><tr><th>Contract</th><th>Client</th>${mgr?'<th>Agent</th>':''}<th>Course</th><th>Group / location</th><th>Attendance</th><th>Price</th><th>Paid (net)</th><th>Refunded</th><th>Balance</th><th>Date</th><th>Status</th><th></th></tr></thead><tbody>
   ${R?R.map(r=>`<tr class="click" data-act="${r.lead_id?'client':'noop'}" data-id="${r.lead_id||''}"><td data-l="Contract" class="num">${esc(r.code)}</td><td data-l="Client"><div><b class="ar">${esc(r.client_name||'—')}</b><span class="s num">${esc(r.phone||'')}</span></div></td>${mgr?`<td data-l="Agent" class="ar">${esc(pname(r.agent_id))}</td>`:''}
    <td data-l="Course">${esc(r.course||'—')}</td><td data-l="Group">${r.group_id?esc(groupName(r.group_id)):r.round_name?`${esc(r.round_name)} · <span class="pill amber">Group not chosen</span>`:'<span class="pill amber">No group yet</span>'}</td><td data-l="Attendance">${esc(r.attendance||'—')}</td>
-   <td data-l="Price" class="n">${r.price!=null?egp(r.price):'—'}</td><td data-l="Paid (net)" class="n"><b>${egp(r.amount)}</b></td><td data-l="Refunded" class="n">${+r.refunded?egp(r.refunded):'—'}</td><td data-l="Balance">${balancePill(r)}</td><td data-l="Date" class="num">${fmtDay(r.res_date)}</td>
+   <td data-l="Price" class="n">${r.price!=null?egp(r.price):'—'}</td><td data-l="Paid (net)" class="n"><b>${egp(r.amount)}</b></td><td data-l="Refunded" class="n">${+r.refunded?egp(r.refunded):'—'}</td><td data-l="Balance">${balancePill(r)}</td><td data-l="Date" class="num">${fmtDay(r.res_date)}<div>${r.sheet_at?`<span class="pill green" title="${esc(r.sheet_note||'')}">In sheet ✓</span>`:r.sheet_note?`<span class="pill red" title="${esc(r.sheet_note)}">Not in sheet</span>`:''}${isAdmin()&&!r.sheet_at?` <button class="btn sm" data-act="res-sheet" data-id="${r.id}">Send to sheet</button>`:''}</div></td>
    <td data-l="Status">${mgr?`<select class="inp" data-act="noop" data-ch="res-status" data-id="${r.id}" aria-label="Status">${Object.keys(RSTATUS).map(s=>`<option ${r.status===s?'selected':''}>${s}</option>`).join('')}</select>`:`<span class="pill ${RSTATUS[r.status]||''}">${esc(r.status)}</span>`}</td><td>${(()=>{const b=resBalance(r);const o=(S.d.rrOpen||{})[r.id];if(o)return `<a href="#refunds" class="pill ${RR_ST[o.status].c}">${RR_ST[o.status].t}</a>`;return !b.closed&&b.paid>0?`<button class="btn sm bad" data-act="refund" data-id="${r.id}" data-l="${r.lead_id||''}" data-k="refund">Request refund</button>`:''})()}</td></tr>`).join('')||'<tr><td colspan="13" class="empty">No reservations here</td></tr>':'<tr><td colspan="13" class="empty"><span class="spin"></span></td></tr>'}
   </tbody></table></div><div class="hint">Click "Request refund" on a reservation to open a refund request (the admin reviews it, then it gets paid). Open the client to see all their payments. A client who paid more than the course price shows "Refund due".</div>`;
 }
@@ -1952,7 +1967,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=65;
+const APP_VER=66;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2810,6 +2825,7 @@ document.addEventListener('click',async e=>{
   else if(act==='proof-attach-save'){a.disabled=true;await saveProofAttach();a.disabled=false}
   else if(act==='day-xlsx'){dayXlsxModal()}
   else if(act==='dx-go'){const d=$('#dx-day').value;if(!d){toast('Pick the day');return}a.disabled=true;const r=await guard(()=>dayXlsx(d,a));a.disabled=false;if(r)toast(`Google Sheet: ${r.res} reservations · ${r.rf} refunds`)}
+  else if(act==='res-sheet'){const r=(S.d.res||[]).find(x=>String(x.id)===String(id));if(!r)return;a.disabled=true;a.textContent='Sending…';const ok=await pushResToSheet(r.id,resSheetExtras(r));if(ok){r.sheet_at=new Date().toISOString()}render()}
   else if(act==='res-xlsx'){a.disabled=true;const n=await guard(()=>exportResXlsx());a.disabled=false;if(n)toast(`${n} reservations ✓`)}
   else if(act==='rr-xlsx'){a.disabled=true;const n=await guard(()=>exportRefundsXlsx());a.disabled=false;if(n)toast(`${n} refunds ✓`)}
   else if(act==='res-csv'){const R=S.d.res||[];csvDownload('reservations-'+today()+'.csv',[['Contract','Client','Phone','Agent','Course','Group','Attendance','Price','Paid (net)','Refunded','Refund due','Remaining','First payment','Method','Date','Status'],...R.map(r=>{const b=resBalance(r);return [r.code,r.client_name,r.phone,pname(r.agent_id),r.course,r.group_id?groupName(r.group_id):'',r.attendance,r.price??'',r.amount,r.refunded||0,b.over||'',b.remain||'',r.payment,r.method,r.res_date,r.status]})])}
