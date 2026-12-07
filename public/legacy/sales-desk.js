@@ -191,7 +191,7 @@ async function enter(){
     S.me=me;const refErr=await refP;if(refErr)await loadRef();S.me=S.profiles[uid]||me;
     const h=location.hash.slice(1);S.view=h||(me.role==='agent'?'leads':me.role==='finance'?'refunds':me.role==='ops'?'rounds':isMentorRole(me.role)?'mentoring':'dashboard');
   }catch(e){console.error(e);S.authMsg=errMsg(e)}
-  S.booting=false;render();loadView();checkReminders(true);
+  S.booting=false;render();loadView();checkReminders(true);startLive();
   if(!S._asTimer)S._asTimer=setInterval(()=>autoSyncRounds().catch(()=>{}),5*60e3);setTimeout(()=>autoSyncRounds().catch(()=>{}),45000);
   if(S.me&&S.me.must_change_pw)forcePwModal();
 }
@@ -219,7 +219,7 @@ async function doSetup(){
     S.authBusy=false;await enter();
   }catch(e){S.authBusy=false;S.authMsg=errMsg(e);render()}
 }
-async function logout(){if(S.modal?.type==='forcepw')closeModal();await S.sb.auth.signOut();S.me=null;S.rem=null;S.session=null;S.d={};location.hash='';await checkAdmin();render()}
+async function logout(){stopLive();if(S.modal?.type==='forcepw')closeModal();await S.sb.auth.signOut();S.me=null;S.rem=null;S.session=null;S.d={};location.hash='';await checkAdmin();render()}
 
 /* ================= admin-only pages & import/export ================= */
 const ADMIN_VIEWS=['import','refunds','calendar','attendance','interns','requests'];
@@ -291,12 +291,35 @@ function authView(){
   </div></div>`;
 }
 async function loadView(){
-  if(!S.me)return;if(!viewAllowed(S.view))S.view=S.me.role==='agent'?'leads':'dashboard';if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';if(S.view==='daily'&&!isMgr())S.view='dashboard';S.loading=true;render();
+  if(!S.me)return;S._lastLoad=Date.now();S._liveDirty=false;if(!viewAllowed(S.view))S.view=S.me.role==='agent'?'leads':'dashboard';if(isMentorRole(S.me.role)&&S.view!=='calendar'&&!(S.me.takes_calls&&['leads','reservations','refunds'].includes(S.view)))S.view='mentoring';if(S.view==='mentoring'&&!isMentorRole(S.me.role)&&!isAdmin())S.view='dashboard';if(S.me.role==='ops'&&S.view!=='calendar')S.view='rounds';if(S.me.role==='finance'&&S.view!=='calendar')S.view='refunds';if(S.view==='rounds'&&!hasRounds())S.view='dashboard';if(S.view==='insights'&&!isMgr())S.view='dashboard';if(S.view==='daily'&&!isMgr())S.view='dashboard';S.loading=true;render();
   try{const fn={dashboard:loadDash,leads:loadLeads,reservations:loadRes,groups:loadGroups,config:loadGroups,reports:loadReports,import:loadAuto,interns:loadInterns,attendance:loadAtt,team:loadTeam,rounds:loadRounds,insights:loadInsights,mentoring:loadMentoring,refunds:loadRefunds,calendar:loadCal,requests:loadRequests,daily:loadDaily}[S.view];if(fn)await fn()}
   catch(e){console.error(e);toast(errMsg(e))}
   S.loading=false;render();
 }
 
+
+/* ================= live numbers =================
+   Any change to a lead (by anyone) refreshes the open page's numbers by itself: the tab counts on the leads page,
+   the dashboard and the daily summary. Changes arrive through Supabase Realtime (each person only gets the leads
+   they are allowed to see). The refresh waits while a pop-up is open or someone is typing, and a 60-second check
+   covers a dropped connection. */
+const LIVE_VIEWS=['leads','dashboard','daily'];
+let _liveT=null;
+function liveSoon(ms){clearTimeout(_liveT);_liveT=setTimeout(liveRefresh,ms)}
+function liveBusy(){if(S.modal||S.loading||S.booting)return true;const ae=document.activeElement;
+  return !!(ae&&['INPUT','TEXTAREA','SELECT'].includes(ae.tagName)&&ae.id!=='f-q'&&ae.id!=='period')}
+function liveRefresh(){if(!S.me||!LIVE_VIEWS.includes(S.view))return;
+  if(document.hidden||liveBusy()){S._liveDirty=true;return}
+  const gap=S.view==='leads'?3000:15000;const since=Date.now()-(S._lastLoad||0);
+  if(since<gap){S._liveDirty=true;liveSoon(gap-since+50);return}
+  loadView();checkReminders(false)}
+function stopLive(){try{if(S._live)S.sb.removeChannel(S._live)}catch(_){}S._live=null}
+function startLive(){if(!S.me)return;stopLive();
+  try{if(S.sb.channel)S._live=S.sb.channel('leads-live').on('postgres_changes',{event:'*',schema:'public',table:'leads'},()=>{S._liveDirty=true;liveSoon(1500)}).subscribe()}catch(e){console.warn('live',e)}
+  if(S._liveInit)return;S._liveInit=true;
+  setInterval(()=>{if(!document.hidden&&LIVE_VIEWS.includes(S.view)&&Date.now()-(S._lastLoad||0)>55e3)liveRefresh()},60e3);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S._liveDirty)liveSoon(300)});
+  document.addEventListener('focusout',()=>{if(S._liveDirty)liveSoon(800)})}
 /* ================= dashboard ================= */
 async function loadDash(){
   const [from,to]=periodRange();
@@ -448,14 +471,14 @@ async function syncPr(rid,src,roundName){const wb=await fetchSheetBook(src.url);
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
 
 /* ================= leads ================= */
-function leadsQuery(sel,opts){
-  let qb=S.sb.from('leads').select(sel,opts);const f=S.f;const [from,to]=periodRange();
-  if(f.tab==='new')qb=qb.eq('status','New');
-  else if(f.tab==='fu')qb=fuScope(qb).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")');
-  else if(f.tab==='later')qb=fuScope(qb).eq('status','Call Later');
-  else if(f.tab==='res')qb=qb.eq('status','Reserved');
-  else if(f.tab==='stale')qb=staleQ(qb);
-  if(f.tab==='all'&&!f.q.trim())qb=qb.gte('created_at',startISO(from)).lt('created_at',endISO(to));
+function leadsQuery(sel,opts,tabOver){
+  let qb=S.sb.from('leads').select(sel,opts);const f=S.f;const [from,to]=periodRange();const tab=tabOver||f.tab;
+  if(tab==='new')qb=qb.eq('status','New');
+  else if(tab==='fu')qb=fuScope(qb).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")');
+  else if(tab==='later')qb=fuScope(qb).eq('status','Call Later');
+  else if(tab==='res')qb=qb.eq('status','Reserved');
+  else if(tab==='stale')qb=staleQ(qb);
+  if(tab==='all'&&!f.q.trim())qb=qb.gte('created_at',startISO(from)).lt('created_at',endISO(to));
   if(f.status)qb=qb.eq('status',f.status);
   if(f.course)qb=qb.eq('course',f.course);
   if(f.platform)qb=qb.eq('platform',f.platform);
@@ -477,8 +500,10 @@ async function loadLeads(){
     /* call-backs whose time has come show on top of the new calls, flagged, until someone calls them */
     f.tab==='new'&&!f.page?loadDue(asAgent()?null:f.agent):Promise.resolve([])]);
   let sq=staleQ(S.sb.from('leads').select('id',{count:'exact',head:true}));if(asAgent())sq=sq.eq('agent_id',S.me.id);else if(f.agent&&f.agent!=='none')sq=sq.eq('agent_id',f.agent);
-  let stale=0;try{stale=(await Q(sq)).count||0}catch(e){console.warn('stale',e)}
-  S.d.leads={rows:r.data,count:r.count,due,stale};
+  const TABS=['all','new','stale','later','fu','res'];
+  const [stale,...tc]=await Promise.all([Q(sq).then(x=>x.count||0,e=>{console.warn('stale',e);return 0}),
+    ...TABS.map(k=>Q(leadsQuery('id',{count:'exact',head:true},k)).then(x=>x.count||0,()=>null))]);
+  S.d.leads={rows:r.data,count:r.count,due,stale,tabs:Object.fromEntries(TABS.map((k,i)=>[k,tc[i]]))};
 }
 
 /* ---- New client: agents add on themselves, team leaders / admins pick the agent ---- */
@@ -632,12 +657,13 @@ async function offerSave(){const m=S.modal;const num=id=>{const v=$(id).value;re
   if(ok){closeModal();await loadRef();render()}}
 function leadsView(){
   const D=S.d.leads;const f=S.f;const mgr=isMgr();const t=today();
-  const tabs=[['all','All (by period)'],['new','New calls'],['stale',`🕒 No call for ${STALE_H}h+`+(D&&D.stale?` (${D.stale})`:'')],['later','⏰ Call later'],['fu','Follow-ups'],['res','Reserved']];
+  const tabs=[['all','All (by period)'],['new','New calls'],['stale',`🕒 No call for ${STALE_H}h+`],['later','⏰ Call later'],['fu','Follow-ups'],['res','Reserved']];
+  const tc=k=>{const n=D&&D.tabs?D.tabs[k]:null;return n==null?'':` <span class="tcount">${n.toLocaleString('en')}</span>`};
   const count=D?D.count:0;const pages=Math.max(1,Math.ceil(count/PAGE));
   return `<div class="head"><div><h1>${asAgent()?'My Leads':S.me.role==='tl'?'Team Leads':'All Leads'}</h1><div class="sub">${D?plural(count,'lead'):'Loading…'}</div></div><div class="sp"></div>
    <button class="btn pri" data-act="nc-open">+ New client</button>${mgr?`<button class="btn" data-act="leads-csv">Export CSV</button><a class="btn" href="#import">+ Import leads</a>`:''}</div>
   ${D&&D.stale&&f.tab!=='stale'?`<div class="note bad row" style="justify-content:space-between"><span><b>${plural(D.stale,'lead')}</b> ${asAgent()?'given to you':'given to agents'} more than ${STALE_H} hours ago ${D.stale===1?'has':'have'} not been called yet.</span><button class="btn sm pri" data-act="tab" data-k="stale">Show them</button></div>`:''}
-  <div class="tabs">${tabs.map(([k,t])=>`<button data-act="tab" data-k="${k}" class="${f.tab===k?'on':''}">${t}</button>`).join('')}</div>
+  <div class="tabs">${tabs.map(([k,t])=>`<button data-act="tab" data-k="${k}" class="${f.tab===k?'on':''}">${t}${tc(k)}</button>`).join('')}</div>
   <div class="row"><input class="inp" id="f-q" data-in="q" placeholder="Search by name or number…" value="${esc(f.q)}" style="flex:2;min-width:180px">
    <select class="inp" data-ch="f.status" id="f-st"><option value="">All statuses</option>${STATUSES.map(s=>`<option ${f.status===s.k?'selected':''}>${s.k}</option>`).join('')}</select>
    <select class="inp" data-ch="f.course" id="f-co"><option value="">All courses</option>${courseNames().map(x=>`<option ${f.course===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
@@ -1827,7 +1853,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=56;
+const APP_VER=57;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2537,7 +2563,7 @@ function offView(){
 
 /* ================= modal ================= */
 function openModal(html,wide){$('#modal-root').innerHTML=`<div class="overlay" data-act="bg"><div class="modal ${wide?'wide':''}" role="dialog" aria-modal="true">${html}</div></div>`;stripAdminOnly($('#modal-root'));const f=$('#modal-root [autofocus]');if(f)f.focus()}
-function closeModal(){$('#modal-root').innerHTML='';S.modal=null}
+function closeModal(){$('#modal-root').innerHTML='';S.modal=null;if(S._liveDirty)liveSoon(300)}
 const mhead=t=>`<div class="mh"><h2>${t}</h2><button class="btn ghost sm" data-act="close" aria-label="Close">✕</button></div>`;
 
 /* ================= events ================= */

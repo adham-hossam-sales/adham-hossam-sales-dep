@@ -148,6 +148,8 @@ td .s{color:var(--muted);font-size:12px;display:block}
 .tabs{display:flex;gap:6px;flex-wrap:wrap}
 .tabs button{border:1px solid var(--line);background:var(--surface);border-radius:20px;padding:5px 13px;cursor:pointer;font-weight:500}
 .tabs button.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.tabs .tcount{display:inline-block;min-width:20px;margin-inline-start:6px;padding:0 6px;border-radius:10px;background:var(--line);color:var(--ink);font-size:12px;font-weight:600;text-align:center}
+.tabs button.on .tcount{background:rgba(255,255,255,.22);color:inherit}
 .empty{padding:30px;text-align:center;color:var(--muted)}
 .bar{height:8px;border-radius:5px;background:var(--bg);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);border-radius:5px}
