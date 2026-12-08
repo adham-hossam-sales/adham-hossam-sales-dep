@@ -15,6 +15,8 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents);
     if (body.action === 'reserve') return out(reserveToSheet(body));
     if (body.action === 'mark') return out(markRed(body));
+    if (body.action === 'scan') { checkAdmin(body.access_token); return out(scanLeads(body)); }
+    if (body.action === 'color') { checkAdmin(body.access_token); return out(colorLeads(body)); }
     if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
@@ -296,4 +298,44 @@ function markRed(b) {
     });
   } finally { lock.releaseLock(); }
   return { ok: true, hits: hits };
+}
+
+
+/* ================= InstantDM sheet: numbers not distributed yet (read only) + colour the distributed ones =================
+   A row counts as distributed when it has a fill colour. scan returns every row with a number that comes after the
+   last coloured row of the tab. Two layouts: InstantDM tabs (A date, C name, D number, E course) and the hand-written
+   "missed" tabs (A name, B number, with day headings such as "Sat.14/11"). */
+const INSTANTDM = '11yf4NSUX4TvwxsLZap4mNIlOK4X8rM4fFN7D7YqrRCY';
+function isFilled(c) { c = String(c || '').toLowerCase(); return c && c !== '#ffffff' && c !== 'white' && c !== '#fff'; }
+function scanLeads(b) {
+  const ss = SpreadsheetApp.openById(INSTANTDM); const outp = {};
+  (b.tabs || []).forEach(function (t) {
+    const ws = ss.getSheetByName(t); if (!ws) { outp[t] = { error: 'no tab' }; return; }
+    const last = ws.getLastRow(); if (last < 1) { outp[t] = { rows: [] }; return; }
+    const head = ws.getRange(1, 1, 1, 5).getDisplayValues()[0];
+    const dm = /رقم/.test(String(head[3])) || /تاريخ/.test(String(head[0]));
+    const vals = ws.getRange(1, 1, last, 5).getDisplayValues();
+    const bgs = ws.getRange(1, 1, last, 4).getBackgrounds();
+    let lastColored = 0;
+    for (let i = last - 1; i >= 0; i--) { if (bgs[i].some(isFilled) && vals[i].some(function (x) { return String(x).trim(); })) { lastColored = i + 1; break; } }
+    const rows = []; let heading = '';
+    for (let i = 0; i < last; i++) {
+      const v = vals[i]; const ph = dm ? v[3] : v[1]; const digits = String(ph || '').replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).replace(/\D/g, '');
+      if (!dm && !digits && String(v[0]).trim()) heading = String(v[0]).trim();
+      if (i + 1 <= lastColored || i === 0 && dm) continue;
+      if (digits.length < 9) continue;
+      if (bgs[i].some(isFilled)) continue;
+      rows.push(dm ? [i + 1, v[0], v[2], v[3], v[4]] : [i + 1, heading, v[0], v[1], '']);
+    }
+    outp[t] = { layout: dm ? 'instantdm' : 'manual', last: last, lastColored: lastColored, rows: rows };
+  });
+  return { ok: true, tabs: outp };
+}
+// body: { tab, rows: [rowNumbers], color: '#fce5cd' } — colours the filled columns of those rows only
+function colorLeads(b) {
+  const ss = SpreadsheetApp.openById(INSTANTDM); const ws = ss.getSheetByName(b.tab); if (!ws) throw new Error('no tab ' + b.tab);
+  const head = ws.getRange(1, 1, 1, 5).getDisplayValues()[0]; const dm = /رقم/.test(String(head[3])) || /تاريخ/.test(String(head[0]));
+  const width = dm ? 8 : 2; let n = 0;
+  (b.rows || []).forEach(function (r) { r = Number(r); if (r > 1 || !dm) { ws.getRange(r, 1, 1, width).setBackground(b.color || '#fce5cd'); n++; } });
+  return { ok: true, colored: n };
 }
