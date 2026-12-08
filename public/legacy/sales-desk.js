@@ -1238,6 +1238,7 @@ async function saveCall(id){
     resv={agreed:rp,price_cash:pc,price_inst:pi,course:$('#r-course').value,group_id:+$('#r-group').value||null,round_name:$('#r-group').value.startsWith('r:')?$('#r-group').value.slice(2):null,attendance:$('#r-att').value,amount:+amt,payment:$('#r-pay').value,method:$('#r-meth').value,plan:$('#r-plan').value||null,paid_to:$('#r-to').value.trim()||null,email:$('#r-email').value.trim()||null};}
   const name=$('#c-name').value.trim()||l.name||'Unknown',city=$('#c-city').value||l.city||null;
   if(resv&&(!name||/^unknown$/i.test(name))){toast('Write the client\'s full name — it goes to the round Google Sheet');$('#c-name').focus();return}
+  if(resv&&name.trim().split(/\s+/).filter(w=>w.replace(/[^\p{L}]/gu,'').length>=2).length<2){toast('Write the client\'s name in two parts at least (first name and father\'s name)');$('#c-name').focus();return}
   const fd=$('#c-fu').value,ft=$('#c-fut').value;
   if(st==='Call Later'&&(!fd||!ft)){toast('Set the day and time to call back');$('#c-fut').focus();return}
   if(ft&&!fd){toast('Pick the day for the follow-up');return}
@@ -2000,7 +2001,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=77;
+const APP_VER=78;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
