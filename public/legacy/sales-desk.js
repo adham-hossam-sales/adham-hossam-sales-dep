@@ -697,6 +697,10 @@ async function getLeadFull(id){
   const [lead,events,res]=await Promise.all([Q(S.sb.from('leads').select('*').eq('id',id).single()),Q(S.sb.from('lead_events').select('*').eq('lead_id',id).order('at')),Q(S.sb.from('reservations').select('*').eq('lead_id',id).order('created_at'))]);
   const pays=res.length?await Q(S.sb.from('reservation_payments').select('*').in('reservation_id',res.map(r=>r.id)).order('created_at')):[];
   res.forEach(r=>r.payments=pays.filter(p=>p.reservation_id===r.id));
+  /* a number given to a new agent looks brand new to them: only the admin sees what happened before it was given to them */
+  if(!isAdmin()){const since=new Date(lead.assigned_at||lead.created_at).getTime()-5000;
+    const mine=events.filter(e=>new Date(e.at).getTime()>=since&&e.type!=='reassigned');events.length=0;events.push(...mine);
+    if(lead.assigned_at&&new Date(lead.created_at).getTime()<since){lead.lost_reason=null}}
   return {lead,events,res};
 }
 function resBalance(r){const price=r.price!=null?+r.price:null;const paid=+r.amount||0;const closed=['Refunded','Cancelled'].includes(r.status);
@@ -1980,7 +1984,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=71;
+const APP_VER=72;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
