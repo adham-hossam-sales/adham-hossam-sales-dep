@@ -135,6 +135,7 @@ async function all(build){const P=1000,B=4;let out=[];const first=await build().
 function errMsg(e){const m=(e&&(e.message||e.error_description))||String(e);
   if(/row-level security|permission denied/i.test(m))return "You don't have permission to do that.";
   if(/duplicate key.*daily_reports/i.test(m))return 'There is already a report for that day.';
+  if(/RESERVED_ELSEWHERE/.test(m))return 'This client already booked with another agent, so you can\'t add them.';
   {const d=/DUP_RESERVATION\s+(\S+)/.exec(m);if(d)return `This client already has a reservation for this course (${d[1]}). Open it from Reservations instead of booking again.`}
   if(/Failed to fetch|NetworkError/i.test(m))return "Can't reach the server. Check your internet connection.";
   return m;}
@@ -530,6 +531,7 @@ function newClientModal(){
 let NC_T=null;
 async function ncCheckDup(){const v=$('#nc-phone');const box=$('#nc-dup');if(!v||!box)return null;const ph=normPhone(v.value);if(!ph){box.style.display='none';return null}
   try{const {data,error}=await S.sb.rpc('lead_phone_owner',{p:ph});if(error)throw error;
+    if(data&&data.length&&!isAdmin()&&data.some(x=>x.status==='Reserved')){box.style.display='';box.innerHTML='⛔ This client already booked with another agent, so you can\'t add them.';data.blocked=true;return data}
     if(data&&data.length){box.style.display='';box.innerHTML=isMgr()?`⚠ This number is already in the system with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}). Adding it moves it to the agent you pick, as New. It leaves ${esc(data[0].agent)}'s list.`:'⚠ This number is already in the system. Adding it moves it to you, as New.';return data}
     box.style.display='none';return []}catch(e){return null}}
 async function ncSave(){
@@ -539,6 +541,7 @@ async function ncSave(){
   if(!platform){toast('Pick the channel');$('#nc-pl').focus();return}
   const agent=isMgr()?$('#nc-ag').value:S.me.id;if(!agent){toast('Pick the agent');$('#nc-ag').focus();return}
   const dup=await ncCheckDup();
+  if(dup&&dup.blocked){toast('This client already booked with another agent, so you can\'t add them');return}
   const ok=await guard(async()=>{
     if(dup&&dup.length){const {data:n,error}=await S.sb.rpc('claim_lead',{p_phone:phone,p_agent:agent,p_name:name,p_course:course,p_platform:platform,p_city:city,p_note:note||null});if(error)throw error;if(n>0)return true}
     const l=await Q(S.sb.from('leads').insert({name,phone,city,course,platform,status:'New',agent_id:agent,assigned_at:nowISO(),created_by:S.me.id}).select('id').single());
@@ -1984,7 +1987,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=72;
+const APP_VER=73;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;

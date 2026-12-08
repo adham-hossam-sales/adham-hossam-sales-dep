@@ -10,3 +10,7 @@ do $do$ declare d text; begin d := pg_get_functiondef('public.distribute_inbox(b
  if position('created_at = now(), follow_up = null' in d) = 0 then
   d := replace(d, $a$assigned_at = now(), follow_up = null$a$, $b$assigned_at = now(), created_at = now(), follow_up = null$b$); end if;
  execute d; end $do$;
+
+-- 8/12 later: a client who is Reserved with an agent can't be taken by another agent through "New client"
+-- (claim_lead raises RESERVED_ELSEWHERE for non-admins), and the daily distribution never moves a Reserved client
+-- (the inbox row is closed with skipped = 'already reserved with <agent>').
