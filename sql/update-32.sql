@@ -1,0 +1,5 @@
+-- update-32 (applied 8/12 from the SQL editor): a number with two or more active agents goes to one agent.
+-- Winner: the agent who has the client Reserved; otherwise the active agent (among the number's agents) who touched it last
+-- (latest lead_event that is not a reassign); otherwise the copy assigned last. Status and dates are not changed.
+-- 643 copies moved; the old agent of each is kept in public.merge_backup_8_12 (lead_id, old_agent, new_agent, why).
+-- Rollback: update public.leads l set agent_id = b.old_agent from public.merge_backup_8_12 b where b.lead_id = l.id;
