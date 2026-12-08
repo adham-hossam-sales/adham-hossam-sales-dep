@@ -213,7 +213,10 @@ function writeMarketing(r, x) {
     if (ti < 0) return;
     const ws = tabs[ti];
     const dup = hasPhone(ws, 4, 1, ph) || hasEmail(ws, 1, r.email);
-    if (dup) { done.push({ tab: names[ti], row: dup, skipped: 'already there' }); return; }
+    if (dup) {
+      // already there: only fill the place if it is still empty (the day & time was picked later)
+      if (ti === ri && locText && !String(ws.getRange(dup, 8).getDisplayValue()).trim()) { ws.getRange(dup, 8).setValue(locText); done.push({ tab: names[ti], row: dup, skipped: 'already there', place: locText }); return; }
+      done.push({ tab: names[ti], row: dup, skipped: 'already there' }); return; }
     const pos = findInsertRow(ws, 1);
     if (pos.below) ws.insertRowBefore(pos.row);
     // the date shows once per day, on the first booking of that day
@@ -237,7 +240,6 @@ function writeTable(kind, r, x) {
   if (!ws) throw new Error('No ' + kind + ' tab in ' + ss.getName());
   const ph = digits10(r.phone);
   const dup = hasPhone(ws, 4, 2, ph) || hasEmail(ws, 2, r.email);
-  if (dup) return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: dup, skipped: 'already there' }] };
   // the dropdown lists of this sheet
   const lists = ss.getSheetByName('Lists'); const L = lists ? lists.getRange(2, 1, 59, 5).getDisplayValues() : [];
   const col = function (c) { return L.map(function (row) { return String(row[c]).trim(); }).filter(String); };
@@ -251,6 +253,12 @@ function writeTable(kind, r, x) {
   if (!place) place = /online/i.test(r.attendance || '') ? pick(places, 'Online') : pick(places, 'Not decided');
   const paidTo = String(r.paid_to || '').trim();
   const comment = [x.offer || '', method === 'Vodafone Cash' && paidTo ? 'VC ' + paidTo : '', !agent && x.agent ? 'Sales: ' + x.agent : '', loc && !place ? loc : '', r.notes && !/السيستم القديم/.test(r.notes) ? r.notes : ''].filter(String).join(' - ');
+  if (dup) {
+    // already there: only set the place when the day & time was picked later and the cell is empty or "Not decided"
+    const cur = String(ws.getRange(dup, 10).getDisplayValue()).trim();
+    if (place && place !== pick(places, 'Not decided') && (!cur || /not decided/i.test(cur))) { ws.getRange(dup, 10).setValue(place); return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: dup, skipped: 'already there', place: place }] }; }
+    return { ok: true, sheet: ss.getName(), done: [{ tab: ws.getName(), row: dup, skipped: 'already there' }] };
+  }
   const pos = findInsertRow(ws, 2);
   const today = new Date((r.res_date ? String(r.res_date).slice(0, 10) : Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd')) + 'T12:00:00');
   const phoneTxt = ph.length === 10 ? '0' + ph : String(r.phone || '');

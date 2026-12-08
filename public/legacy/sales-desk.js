@@ -1169,10 +1169,16 @@ async function callModal(id){
   const course=S.courses.find(c=>c.name===l.course);
   /* follow-up is required only the first time: once this agent has set a follow-up on this client, later updates don't need one and the client leaves Follow-up */
   const fuDone=F.events.some(e=>e.type==='call'&&e.data&&(e.data.follow_up||e.data.follow_up_at)&&(!l.assigned_at||e.at>=l.assigned_at));
-  S.modal={type:'call',id,lead:l,fuDone};
+  /* reservations that still have no day & time: the agent can pick it here, the reservation itself stays as it is */
+  const pend=F.res.filter(r=>!r.group_id&&!['Refunded','Cancelled'].includes(r.status)&&courseGroups(r.course).length);
+  S.modal={type:'call',id,lead:l,fuDone,pend};
+  setTimeout(()=>pend.forEach(r=>{const sr=$('#pg-round-'+r.id);const k=r.round_name?locKey(r.round_name):'';if(sr&&k&&[...sr.options].some(o=>o.value===k)){sr.value=k;$('#pg-group-'+r.id).innerHTML=timeOptions(r.course,k)}}),0);
   openModal(`${mhead('Call & update status')}<div class="mb">
    <div class="who"><div><span class="nm ar">${esc(l.name||'Unknown')}</span><span class="num">${esc(l.phone)}</span><div class="hint">${esc(l.course||'')} · ${esc(l.platform||'')} · came in ${fmtDay(dayOf(l.created_at))} · <span class="ar">${esc(pname(l.agent_id))}</span></div></div><div class="sp"></div>
     <a class="btn pri" href="tel:${esc(l.phone)}">📞 Call</a><a class="btn" href="${waLink(l.phone)}" target="_blank" rel="noopener">WhatsApp</a></div>
+   ${pend.map(r=>`<div class="card" style="background:var(--bg)"><h3 style="margin-bottom:6px">📅 Pick the day & time · <span class="num">${esc(r.code)}</span> · ${esc(r.course||'')}</h3><div class="hint" style="margin-bottom:8px">This client is booked but has no day & time yet. Pick it here. The reservation and its payments stay as they are. If the time you need is not in the list, ask your admin to add it in Settings.</div>
+    <div class="row"><div class="field"><label for="pg-round-${r.id}">Round</label><select class="inp" id="pg-round-${r.id}" data-act-ch="pg-round" data-rid="${r.id}">${roundOptions(r.course)}</select></div>
+    <div class="field"><label for="pg-group-${r.id}">Day & time</label><select class="inp" id="pg-group-${r.id}">${timeOptions(r.course,'')}</select></div></div></div>`).join('')}
    ${tc>=2?`<div class="note bad">This client was already called ${tc} times today. The rule is two calls a day at most.</div>`:''}
    <div class="row"><div class="field"><label for="c-name">Name</label><input class="inp ar" id="c-name" value="${esc(l.name&&!/^unknown$/i.test(l.name)?l.name:'')}" placeholder="Unknown"></div>
     <div class="field"><label for="c-city">Governorate</label><select class="inp" id="c-city"><option value="">—</option>${GOVS.map(g=>`<option ${l.city===g?'selected':''}>${g}</option>`).join('')}</select></div></div>
@@ -1217,7 +1223,8 @@ function groupOptions(course,withRounds){const gs=S.groups.filter(g=>g.active&&!
 async function saveCall(id){
   const l=S.modal?.lead;if(!l||l.id!==id)return;
   const st=$('#c-st').value,cm=$('#c-cm').value.trim(),mv=$('#c-mv')?.value;
-  if(!st&&!mv){toast('Pick a status');return}
+  const pg=(S.modal.pend||[]).map(r=>({r,g:+($('#pg-group-'+r.id)?.value)||0})).filter(x=>x.g);
+  if(!st&&!mv&&!pg.length){toast('Pick a status');return}
   if(st&&!cm){toast('Add a comment about the call');return}
   let resv=null;
   if(st==='Reserved'){const amt=$('#r-amt').value;if(amt===''){toast('Enter the amount paid');return}
@@ -1257,8 +1264,10 @@ async function saveCall(id){
       {const g=resv.group_id?S.groups.find(x=>x.id===resv.group_id):null;setTimeout(()=>pushResToSheet(rr.id,{round:g?g.name:(resv.round_name||''),location:g?[g.location,g.schedule].filter(Boolean).join(' '):'',agent:pname(l.agent_id||S.me.id),offer:pf.offer?(pf.offer.title||''):''}),300)}
       if(paid>0)await Q(S.sb.from('reservation_payments').insert({reservation_id:rr.id,kind:'payment',amount:paid,method:resv.method,note:resv.payment,proof_path:proof,by:S.me.id}));
       await addEvent(id,'reserved',{data:{...resv,code}});if(resv.group_id)await addEvent(id,'group_joined',{data:{group_id:resv.group_id}});}
+    for(const {r,g} of pg){await Q(S.sb.rpc('set_res_group',{p_res:r.id,p_group:g}));const gr=S.groups.find(x=>x.id===g);
+      if(gr&&(isAdmin()||Date.now()-new Date(r.created_at).getTime()<7*864e5))setTimeout(()=>pushResToSheet(r.id,{round:gr.name,location:[gr.location,gr.schedule].filter(Boolean).join(' '),agent:pname(r.agent_id||l.agent_id),offer:''},true),300)}
     if(mv){await addEvent(id,'reassigned',{data:{from:l.agent_id,to:mv}});await Q(S.sb.from('leads').update({agent_id:mv,assigned_at:nowISO()}).eq('id',id))}
-  },resv?'Reservation saved ✓':mv?'Saved and reassigned ✓':'Saved ✓');
+  },resv?'Reservation saved ✓':pg.length&&!st?'Day & time saved ✓':mv?'Saved and reassigned ✓':'Saved ✓');
   if(ok)checkReminders(true);
   if(ok){closeModal();loadView()}
 }
@@ -1991,7 +2000,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=76;
+const APP_VER=77;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2738,6 +2747,7 @@ document.addEventListener('change',async e=>{
   if(el.dataset.actCh==='rr-kind'){await rrKindChange(el.value);return}
   if(el.dataset.actCh==='py-reason'){const b=resBalance(S.modal.res);if(el.value==='overpaid'){$('#py-amt').value=b.over||'';$('#py-close').checked=false}else if(el.value==='cancelled'){$('#py-amt').value=b.paid||'';$('#py-close').checked=true}return}
   if(el.dataset.actCh==='r-course'){$('#r-round').innerHTML=roundOptions(el.value);$('#r-group').innerHTML=timeOptions('','');updResPrice();return}
+  if(el.dataset.actCh==='pg-round'){const r=(S.modal.pend||[]).find(x=>String(x.id)===el.dataset.rid);if(r)$('#pg-group-'+r.id).innerHTML=timeOptions(r.course,el.value);return}
   if(el.dataset.actCh==='r-round'){$('#r-group').innerHTML=timeOptions($('#r-course').value,el.value);return}
   if(el.dataset.actCh==='r-plan'){updResPrice();return}
   if(el.dataset.actCh==='ms-pick'){const w=$('#ms-why');if(el.value==='__other'){w.value='';w.focus()}else if(el.value)w.value=el.value;if(el.value&&el.value!=='__other'&&/دفع|سحب/.test(el.value)){const r=document.querySelector('input[name=ms-st][value=Withdrawn]');if(r)r.checked=true}return}
