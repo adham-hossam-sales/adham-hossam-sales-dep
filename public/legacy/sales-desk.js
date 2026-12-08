@@ -330,7 +330,7 @@ async function loadDash(){
   /* everything the dashboard needs is fetched at the same time */
   const cnt=q=>Q(q).then(r=>r.count||0);
   const [leads,calls,res,reps,pending,fu,myNew,wait]=await Promise.all([
-    all(()=>S.sb.from('leads').select('id,agent_id,status,course,platform,created_at,lost_reason').gte('created_at',startISO(from)).lt('created_at',endISO(to)).order('created_at')),
+    all(()=>givenIn(S.sb.from('leads').select('id,agent_id,status,course,platform,created_at,lost_reason'),from,to).order('created_at')),
     all(()=>{let q=S.sb.from('lead_events').select('lead_id,by,status,at').eq('type','call').gte('at',startISO(from)).lt('at',endISO(to)).order('at');if(S.me.role==='agent')q=q.eq('by',S.me.id);return q}),
     all(()=>S.sb.from('reservations').select('agent_id,amount,course,res_date,status').gte('res_date',from).lte('res_date',to).neq('status','Cancelled').order('res_date')),
     Q(S.sb.from('daily_reports').select('agent_id').eq('report_date',today())),
@@ -475,6 +475,8 @@ async function syncPr(rid,src,roundName){const wb=await fetchSheetBook(src.url);
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
 
 /* ================= leads ================= */
+/* a lead counts in a period from the day it was given to the agent (assigned_at); old leads without it use the day they were added */
+function givenIn(qb,from,to){const a=startISO(from),b=endISO(to);return qb.or(`and(assigned_at.gte."${a}",assigned_at.lt."${b}"),and(assigned_at.is.null,created_at.gte."${a}",created_at.lt."${b}")`)}
 function leadsQuery(sel,opts,tabOver){
   let qb=S.sb.from('leads').select(sel,opts);const f=S.f;const [from,to]=periodRange();const tab=tabOver||f.tab;
   if(tab==='new')qb=qb.eq('status','New');
@@ -482,7 +484,7 @@ function leadsQuery(sel,opts,tabOver){
   else if(tab==='later')qb=fuScope(qb).eq('status','Call Later');
   else if(tab==='res')qb=qb.eq('status','Reserved');
   else if(tab==='stale')qb=staleQ(qb);
-  if(tab==='all'&&!f.q.trim())qb=qb.gte('created_at',startISO(from)).lt('created_at',endISO(to));
+  if(tab==='all'&&!f.q.trim())qb=givenIn(qb,from,to);
   if(f.status)qb=qb.eq('status',f.status);
   if(f.course)qb=qb.eq('course',f.course);
   if(f.platform)qb=qb.eq('platform',f.platform);
@@ -578,7 +580,7 @@ async function backupXls(day){toast('Preparing the backup file…');
 /* ---- Insights ---- */
 async function loadInsights(){const [from,to]=periodRange();const I=S.ins||(S.ins={by:'agent',open:null});
   const [leads,res,ents]=await Promise.all([
-    all(()=>S.sb.from('leads').select('id,agent_id,platform,course,created_at').gte('created_at',startISO(from)).lt('created_at',endISO(to))),
+    all(()=>givenIn(S.sb.from('leads').select('id,agent_id,platform,course,created_at'),from,to)),
     all(()=>S.sb.from('reservations').select('id,lead_id,agent_id,status,course').neq('status','Cancelled')),
     hasRounds()?all(()=>S.sb.from('round_entries').select('id,round_id,reservation_id,status,deposit,location,group_id,notes')):Promise.resolve([])]);
   const rounds=hasRounds()?await Q(S.sb.from('rounds').select('id,name,status,region')):[];
@@ -1978,7 +1980,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=70;
+const APP_VER=71;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
