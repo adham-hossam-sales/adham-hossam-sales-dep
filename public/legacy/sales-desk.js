@@ -815,6 +815,7 @@ function confirmInline(a){if(a.dataset.sure)return true;a.dataset.sure='1';a.tex
 /* ================= every reservation goes to its round Google Sheet =================
    Marketing → "System New Round 42" (round tab + place tab), PR → "Reservations - PR R9", Graphic / Editing → "Reservations - Graphic R10 & Editing R4".
    The Apps Script writes the row the same way the team does and never writes a number that is already in the tab. */
+const ROUND_SHEETS=[['Marketing sheet','https://docs.google.com/spreadsheets/d/10zaud_mBrQkD8cbfAiKd6ddH_auDrQBbQ3Nvaue2iRs/edit'],['Graphic & Editing sheet','https://docs.google.com/spreadsheets/d/1TcW-pb7CyDy8KgcFM7sIIgut4lOaBfcK-rkZ8TxKQyk/edit'],['PR sheet','https://docs.google.com/spreadsheets/d/1rw6KtWNM8RouPUSFNjL2e3QfAQLV63ZWoXkJ7hLwUY8/edit']];
 function resSheetExtras(r){const g=r.group_id?S.groups.find(x=>x.id===r.group_id):null;
   const o=offerFor(r.course,r.res_date);const offer=o&&r.price!=null&&(+o.cash_price===+r.price||+o.inst_price===+r.price)?(o.title||''):'';
   return {round:g?g.name:(r.round_name||''),location:g?[g.location,g.schedule].filter(Boolean).join(' '):'',agent:pname(r.agent_id),offer}}
@@ -1348,7 +1349,7 @@ function resView(){
   const R0=S.d.res;const mgr=isMgr();const R=R0?(S.resf.due?R0.filter(r=>resBalance(r).over>0):R0):null;
   const active=R0?R0.filter(r=>!['Cancelled'].includes(r.status)):[];const rev=active.reduce((s,r)=>s+(+r.amount||0),0);const noGroup=active.filter(r=>!r.group_id&&r.status==='Active').length;
   const refunded=(R0||[]).reduce((s,r)=>s+(+r.refunded||0),0);const due=(R0||[]).map(resBalance).filter(b=>b.over>0);const dueSum=due.reduce((s,b)=>s+b.over,0);
-  return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Google Sheet (reservations + refunds)</button>':''}${R0&&R0.length?'<button class="btn" data-act="res-xlsx">⬇ Google Sheet</button>':''}</div>
+  return `<div class="head"><div><h1>${asAgent()?'My Reservations':'Reservations'}</h1><div class="sub">${periodName()}</div></div><div class="sp"></div>${isMgr()?ROUND_SHEETS.map(([t,u])=>`<a class="btn" href="${u}" target="_blank" rel="noopener">📄 ${t}</a>`).join(''):''}${isAdmin()?'<button class="btn pri" data-act="day-xlsx">⬇ Day Google Sheet (reservations + refunds)</button>':''}${R0&&R0.length?'<button class="btn" data-act="res-xlsx">⬇ Google Sheet</button>':''}</div>
   <div class="kpis">${kpi('Reservations',active.filter(r=>r.status==='Active').length)}${kpi('Collected (net)',egp(rev))}${kpi('Avg per client',egp(active.length?rev/active.length:0))}${kpi('Refunded',egp(refunded))}${kpi('Refunds due (overpaid)',due.length,due.length?egp(dueSum):'',due.length>0)}${kpi('Not in a group yet',noGroup,'',noGroup>0)}</div>
   <div class="row"><select class="inp" data-ch="resf.status" id="rs-st"><option value="">All statuses</option>${Object.keys(RSTATUS).map(s=>`<option ${S.resf.status===s?'selected':''}>${s}</option>`).join('')}</select>
    ${mgr?`<select class="inp ar" data-ch="resf.agent" id="rs-ag"><option value="">All agents</option>${filterAgents().map(a=>`<option value="${a.id}" ${S.resf.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}
@@ -1977,7 +1978,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=68;
+const APP_VER=69;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
