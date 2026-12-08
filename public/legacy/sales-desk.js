@@ -336,7 +336,7 @@ async function loadDash(){
     all(()=>S.sb.from('reservations').select('agent_id,amount,course,res_date,status').gte('res_date',from).lte('res_date',to).neq('status','Cancelled').order('res_date')),
     Q(S.sb.from('daily_reports').select('agent_id').eq('report_date',today())),
     isMgr()?cnt(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New')):0,
-    cnt(fuScope(S.sb.from('leads').select('id',{count:'exact',head:true})).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")')),
+    cnt(fuScope(S.sb.from('leads').select('id',{count:'exact',head:true})).or(dueOr()).not('status','in','("Reserved","Not Interested")')),
     S.me.role==='agent'?cnt(S.sb.from('leads').select('id',{count:'exact',head:true}).eq('status','New')):0,
     loadWait().catch(e=>{console.warn('wait',e);return undefined})]);
   S.d.dash={from,to,leads,calls,res,reps,pending,fu,myNew,wait};
@@ -481,7 +481,7 @@ function givenIn(qb,from,to){const a=startISO(from),b=endISO(to);return qb.or(`a
 function leadsQuery(sel,opts,tabOver){
   let qb=S.sb.from('leads').select(sel,opts);const f=S.f;const [from,to]=periodRange();const tab=tabOver||f.tab;
   if(tab==='new')qb=qb.eq('status','New');
-  else if(tab==='fu')qb=fuScope(qb).lte('follow_up',today()).not('status','in','("Reserved","Not Interested")');
+  else if(tab==='fu')qb=fuScope(qb).or(dueOr()).not('status','in','("Reserved","Not Interested")');
   else if(tab==='later')qb=fuScope(qb).eq('status','Call Later');
   else if(tab==='res')qb=qb.eq('status','Reserved');
   else if(tab==='stale')qb=staleQ(qb);
@@ -1989,7 +1989,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=74;
+const APP_VER=75;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
