@@ -1178,7 +1178,7 @@ async function callModal(id){
     <div class="field"><label for="c-q">Qualified?</label><select class="inp" id="c-q"><option value="">Not set</option><option value="1">Qualified</option><option value="0">Not qualified</option></select></div></div>
    <div class="field"><label for="c-cm">Comment <i>*</i></label><textarea class="inp ar" dir="auto" id="c-cm" rows="3" placeholder="What did the client say?"></textarea></div>
    <div class="row"><div class="field" id="why-box" style="display:none"><label for="c-why">Why not interested? <i>*</i></label><select class="inp" id="c-why"><option value="">— Pick the reason —</option>${LOST.map(r=>`<option>${esc(r)}</option>`).join('')}</select></div>
-    <div class="field"><label for="c-fu">Next follow-up / call back <i id="c-fu-req">*</i></label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="date" class="inp" id="c-fu" min="${t}" value="${esc(l.follow_up||'')}"><input type="time" class="inp" id="c-fut" aria-label="Time" value="${l.follow_up_at?hhmm(l.follow_up_at):''}" style="max-width:130px"></div>
+    <div class="field"><label for="c-fu">Next follow-up / call back <i id="c-fu-req">*</i></label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="date" class="inp" id="c-fu" min="${t}" value="${fuDue(l)?'':esc(l.follow_up||'')}"><input type="time" class="inp" id="c-fut" aria-label="Time" value="${l.follow_up_at&&!fuDue(l)?hhmm(l.follow_up_at):''}" style="max-width:130px"></div>
      <div class="fuq">${[['h1','In 1 hour'],['h2','In 2 hours'],['ev','Today 7 PM'],['tm','Tomorrow 12 PM'],['x','Clear']].map(([k,v])=>`<button type="button" class="btn sm" data-act="fu-quick" data-k="${k}">${v}</button>`).join('')}</div>
      <div class="hint" id="c-fu-h">Pick a time and it pops up as a reminder when it comes. Same day is fine.</div></div></div>
    <div id="res-box" class="card" style="background:var(--bg);display:none"><h3 style="margin-bottom:10px">Reservation details</h3>
@@ -1237,6 +1237,8 @@ async function saveCall(id){
   if(fat&&fat<new Date(Date.now()-5*60000)&&(fat.toISOString()!==l.follow_up_at)){toast('That follow-up time has already passed');return}
   const why=st==='Not Interested'?$('#c-why').value:'';if(st==='Not Interested'&&!why){toast('Pick why the client is not interested');$('#c-why').focus();return}
   const patch={name,city,follow_up:fd||null,follow_up_at:fat?fat.toISOString():null};
+  /* an update closes the follow-up that was due: a day of today or earlier with no later time does not keep it in Follow-up */
+  if(patch.follow_up&&patch.follow_up<=today()&&!(fat&&fat>new Date())){patch.follow_up=null;patch.follow_up_at=null}
   if(st){const qv=$('#c-q').value;patch.status=st;patch.qualified=qv===''?l.qualified:qv==='1';patch.last_call_at=nowISO();patch.calls_count=(l.calls_count||0)+1;
     if(['Reserved','Not Interested'].includes(st)){patch.follow_up=null;patch.follow_up_at=null}if(st==='Reserved')patch.interest_group='reserved';patch.lost_reason=st==='Not Interested'?why:null;
     if(resv){patch.course=resv.course;if(resv.group_id)patch.group_id=resv.group_id}}
@@ -1987,7 +1989,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=73;
+const APP_VER=74;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
