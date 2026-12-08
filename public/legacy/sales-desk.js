@@ -1167,7 +1167,9 @@ async function callModal(id){
   let F;try{[F]=await Promise.all([getLeadFull(id),loadSeats()])}catch(e){toast(errMsg(e));closeModal();return}
   const l=F.lead;const t=today();const tc=F.events.filter(e=>e.type==='call'&&dayOf(e.at)===t).length;const mgr=isMgr();
   const course=S.courses.find(c=>c.name===l.course);
-  S.modal={type:'call',id,lead:l};
+  /* follow-up is required only the first time: once this agent has set a follow-up on this client, later updates don't need one and the client leaves Follow-up */
+  const fuDone=F.events.some(e=>e.type==='call'&&e.data&&(e.data.follow_up||e.data.follow_up_at)&&(!l.assigned_at||e.at>=l.assigned_at));
+  S.modal={type:'call',id,lead:l,fuDone};
   openModal(`${mhead('Call & update status')}<div class="mb">
    <div class="who"><div><span class="nm ar">${esc(l.name||'Unknown')}</span><span class="num">${esc(l.phone)}</span><div class="hint">${esc(l.course||'')} · ${esc(l.platform||'')} · came in ${fmtDay(dayOf(l.created_at))} · <span class="ar">${esc(pname(l.agent_id))}</span></div></div><div class="sp"></div>
     <a class="btn pri" href="tel:${esc(l.phone)}">📞 Call</a><a class="btn" href="${waLink(l.phone)}" target="_blank" rel="noopener">WhatsApp</a></div>
@@ -1178,9 +1180,9 @@ async function callModal(id){
     <div class="field"><label for="c-q">Qualified?</label><select class="inp" id="c-q"><option value="">Not set</option><option value="1">Qualified</option><option value="0">Not qualified</option></select></div></div>
    <div class="field"><label for="c-cm">Comment <i>*</i></label><textarea class="inp ar" dir="auto" id="c-cm" rows="3" placeholder="What did the client say?"></textarea></div>
    <div class="row"><div class="field" id="why-box" style="display:none"><label for="c-why">Why not interested? <i>*</i></label><select class="inp" id="c-why"><option value="">— Pick the reason —</option>${LOST.map(r=>`<option>${esc(r)}</option>`).join('')}</select></div>
-    <div class="field"><label for="c-fu">Next follow-up / call back <i id="c-fu-req">*</i></label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="date" class="inp" id="c-fu" min="${t}" value="${fuDue(l)?'':esc(l.follow_up||'')}"><input type="time" class="inp" id="c-fut" aria-label="Time" value="${l.follow_up_at&&!fuDue(l)?hhmm(l.follow_up_at):''}" style="max-width:130px"></div>
+    <div class="field"><label for="c-fu">Next follow-up / call back <i id="c-fu-req" style="${fuDone?'display:none':''}">*</i></label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="date" class="inp" id="c-fu" min="${t}" value="${fuDone||fuDue(l)?'':esc(l.follow_up||'')}"><input type="time" class="inp" id="c-fut" aria-label="Time" value="${l.follow_up_at&&!fuDone&&!fuDue(l)?hhmm(l.follow_up_at):''}" style="max-width:130px"></div>
      <div class="fuq">${[['h1','In 1 hour'],['h2','In 2 hours'],['ev','Today 7 PM'],['tm','Tomorrow 12 PM'],['x','Clear']].map(([k,v])=>`<button type="button" class="btn sm" data-act="fu-quick" data-k="${k}">${v}</button>`).join('')}</div>
-     <div class="hint" id="c-fu-h">Pick a time and it pops up as a reminder when it comes. Same day is fine.</div></div></div>
+     <div class="hint" id="c-fu-h">${fuDone?'<b>Optional.</b> This client already had a follow-up, so after this update it leaves Follow-up. Pick a day only if you want to call again.':'Pick a time and it pops up as a reminder when it comes. Same day is fine.'}</div></div></div>
    <div id="res-box" class="card" style="background:var(--bg);display:none"><h3 style="margin-bottom:10px">Reservation details</h3>
     <div class="row"><div class="field"><label for="r-course">Course</label><select class="inp" id="r-course" data-act-ch="r-course">${courseNames().map(c=>`<option ${c===l.course?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
      <div class="field"><label for="r-round">Round <i>*</i></label><select class="inp" id="r-round" data-act-ch="r-round">${roundOptions(courseNames().includes(l.course)?l.course:courseNames()[0])}</select>${isAdmin()?'<a href="#config" class="hint" data-act="close">+ Add a round in Settings</a>':''}</div></div>
@@ -1232,7 +1234,7 @@ async function saveCall(id){
   const fd=$('#c-fu').value,ft=$('#c-fut').value;
   if(st==='Call Later'&&(!fd||!ft)){toast('Set the day and time to call back');$('#c-fut').focus();return}
   if(ft&&!fd){toast('Pick the day for the follow-up');return}
-  if(st&&!['Reserved','Not Interested'].includes(st)&&!fd){toast('Set the next follow-up day — it is required');$('#c-fu').focus();return}
+  if(st&&!S.modal.fuDone&&!['Reserved','Not Interested'].includes(st)&&!fd){toast('Set the next follow-up day — it is required');$('#c-fu').focus();return}
   const fat=fd&&ft?new Date(fd+'T'+ft):null;
   if(fat&&fat<new Date(Date.now()-5*60000)&&(fat.toISOString()!==l.follow_up_at)){toast('That follow-up time has already passed');return}
   const why=st==='Not Interested'?$('#c-why').value:'';if(st==='Not Interested'&&!why){toast('Pick why the client is not interested');$('#c-why').focus();return}
@@ -1989,7 +1991,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=75;
+const APP_VER=76;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2725,9 +2727,9 @@ document.addEventListener('change',async e=>{
   const el=e.target;const k=el.dataset.ch;markDirty(el);
   if(el.dataset.actCh==='c-st'){const v=el.value;const q=QUAL_DEFAULT[v];$('#c-q').value=q===true?'1':q===false?'0':'';
     const fu=$('#c-fu');if(v==='Call Later'){if(!fu.value)fu.value=today();$('#c-fu-h').innerHTML='<b>When did the client ask you to call back?</b> Set the time, and the system reminds you then.';$('#c-fut').focus()}
-    else if(['No Answer','Not Available','Send Details WP','Possible Lead'].includes(v)&&!fu.value)fu.value=addDays(today(),1);
-    if(NO_REACH.includes(v))$('#c-fu-h').innerHTML='<b>Comes back tomorrow automatically</b> as a “↻ Call again” reminder. Change the day only if you agreed on another one.';
-    if(['Reserved','Not Interested'].includes(v))fu.value='';$('#c-fu-req').style.display=['Reserved','Not Interested'].includes(v)?'none':'';$('#why-box').style.display=v==='Not Interested'?'':'none';
+    else if(!S.modal?.fuDone&&['No Answer','Not Available','Send Details WP','Possible Lead'].includes(v)&&!fu.value)fu.value=addDays(today(),1);
+    if(NO_REACH.includes(v)&&!S.modal?.fuDone)$('#c-fu-h').innerHTML='<b>Comes back tomorrow automatically</b> as a “↻ Call again” reminder. Change the day only if you agreed on another one.';
+    if(['Reserved','Not Interested'].includes(v))fu.value='';$('#c-fu-req').style.display=['Reserved','Not Interested'].includes(v)||(S.modal?.fuDone&&v!=='Call Later')?'none':'';$('#why-box').style.display=v==='Not Interested'?'':'none';
     $('#res-box').style.display=v==='Reserved'?'block':'none';if(v==='Reserved')updResPrice();return}
   if(k==='cal-year'){S.cal.year=+el.value;await loadCal();render();return}
   if(el.dataset.actCh==='lg-type'){$('#lg-ded').value=el.selectedOptions[0].dataset.ded||0;return}
