@@ -954,6 +954,7 @@ async function dayXlsx(day,btn){
     {name:'Summary',rows:sum.map(x=>({'Item':x[''],'Value':x[' ']}))}],`sales-day-${day}.xlsx`);return {res:resRows.length,rf:rfRows.length}}
 /* ================= deferral / withdrawal / group-change requests (sent from the mentors' link) ================= */
 const RQ_K={defer:['Deferral','blue'],withdraw:['Withdrawal + refund','red'],transfer:['Group change','accent'],remove:['Left, no refund','red'],hold:['Hold','amber']};
+const RQ_NEEDS_OK=q=>q.kind==='defer'||q.kind==='transfer';
 const RQ_S={pending:['Waiting','amber'],applied:['Done','green'],review:['Needs your check','red'],rejected:['Rejected','']};
 const RQ_TABS=[['all','All',()=>true],['review','Needs your check',q=>q.status==='review'||q.status==='pending'],['defer','Deferrals',q=>q.kind==='defer'],['withdraw','Withdrawals',q=>q.kind==='withdraw'||q.kind==='remove'],['hold','Hold',q=>q.kind==='hold'],['transfer','Group changes',q=>q.kind==='transfer']];
 async function rqMoved(rn){try{const L=await Q(S.sb.from('round_requests').select('phone').eq('status','applied').eq('kind','defer').eq('from_round',rn));return new Set(L.map(x=>digits(x.phone)))}catch(e){return new Set()}}
@@ -983,8 +984,21 @@ async function applyOneRequest(q){const {e,why}=await rqEntry(q);if(!e)return {r
   await Q(S.sb.from('round_entries').update({round_id:t.id,status:'Deferred in',group_id:g?g.id:null,location:g?gl(g):null,sort:mx+1,source:'request',status_set_at:now,status_set_by:S.me.id,
     notes:note('تأجيل من '+r.name+(e.location?' ('+e.location+')':'')+(q.reason?' · '+q.reason:'')+due)}).eq('id',e.id));
   return 'Moved from '+r.name+' to '+t.name+(g?' · '+gl(g):' · no group yet')}
+/* an approved deferral / group change: the rounds list, the round Google Sheet and the reservation all follow */
+async function approveRequest(q){const {e,why}=await rqEntry(q);if(!e)return {review:why};
+  const rd=await Q(S.sb.from('rounds').select('id,name,course').eq('id',e.round_id).single());
+  const r1=await applyOneRequest(q);if(r1&&r1.review)return r1;const out=[r1];
+  const g=q.to_group_id?(await Q(S.sb.from('groups').select('*').eq('id',q.to_group_id).maybeSingle())):null;const place=g?[g.location,g.schedule].filter(Boolean).join(' '):(q.to_group||'');
+  try{const {data:{session}}=await S.sb.auth.getSession();
+    const j=await fetch(gsheetUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'move',access_token:session&&session.access_token,kind:q.kind,phone:e.phone||q.phone,email:e.email||'',course:rd.course||'',from_round:rd.name,to_round:q.kind==='defer'?q.to_round:rd.name,to_place:place})}).then(r=>r.json());
+    if(!j||!j.ok)throw new Error(j&&j.error||'no answer');out.push('Sheet: '+(j.done||[]).join(', '))}catch(err){out.push('Sheet NOT updated: '+(err.message||err))}
+  try{const key=digits(e.phone||q.phone).slice(-10);const rs=key.length===10?await Q(S.sb.from('reservations').select('id,course,status,round_name,group_id').ilike('phone','%'+key).not('status','in','("Refunded","Cancelled")')):[];
+    const r=rs.find(x=>!rd.course||String(x.course||'').toLowerCase()===String(rd.course).toLowerCase())||rs[0];
+    if(r){const patch=q.kind==='defer'?{round_name:q.to_round,group_id:g?g.id:null}:{group_id:g?g.id:r.group_id};if(g&&g.mode)patch.attendance=g.mode;
+      await Q(S.sb.from('reservations').update(patch).eq('id',r.id));out.push('Reservation updated')}else out.push('No reservation on the system')}catch(err){out.push('Reservation NOT updated: '+(err.message||err))}
+  return out.join(' · ')}
 async function applyRequests(){if(!S.me||!isAdmin()||S._rqBusy)return 0;S._rqBusy=true;let n=0;
-  try{const L=await Q(S.sb.from('round_requests').select('*').eq('status','pending').order('created_at'));
+  try{const L=await Q(S.sb.from('round_requests').select('*').eq('status','pending').not('kind','in','("defer","transfer")').order('created_at'));
     for(const q of L){let st='applied',res;try{res=await applyOneRequest(q);if(res&&res.review){st='review';res=res.review}}catch(err){st='review';res=errMsg(err)}
       await Q(S.sb.from('round_requests').update({status:st,result:res,handled_at:new Date().toISOString(),handled_by:S.me.id}).eq('id',q.id));n++}
     const c=await S.sb.from('round_requests').select('id',{count:'exact',head:true}).eq('status','review');const was=S._rqReview;S._rqReview=c.count||0;if(was!==S._rqReview&&!S.modal)render()}
@@ -1002,7 +1016,7 @@ function requestsView(){const L=S.d.rq;const link=S.d.rqCode?location.origin+'/r
   const tabs=`<div class="tabs">${RQ_TABS.map(([k,t,f])=>`<button data-act="rq-tab" data-k="${k}" class="${S.rq.tab===k?'on':''}">${t} · ${L.filter(f).length}</button>`).join('')}</div>`;
   const rows=L.filter((RQ_TABS.find(t=>t[0]===S.rq.tab)||RQ_TABS[0])[2]);
   const paid=q=>{const e=S.d.rqE[q.entry_id];if(!e)return '—';return `${e.deposit!=null?egp(e.deposit):'—'}<span class="s">${esc(e.plan||'')}</span>`};
-  const act=q=>q.status==='review'?`<button class="btn sm pri" data-act="rq-retry" data-id="${q.id}">Try again</button> <button class="btn sm ghost" data-act="rq-reject" data-id="${q.id}">Reject</button>`:q.status==='rejected'?`<button class="btn sm ghost" data-act="rq-retry" data-id="${q.id}">Apply</button>`:'';
+  const act=q=>q.status==='pending'&&RQ_NEEDS_OK(q)?`<button class="btn sm pri" data-act="rq-approve" data-id="${q.id}">Approve</button> <button class="btn sm ghost" data-act="rq-reject" data-id="${q.id}">Reject</button>`:q.status==='review'&&RQ_NEEDS_OK(q)?`<button class="btn sm pri" data-act="rq-approve" data-id="${q.id}">Approve</button> <button class="btn sm ghost" data-act="rq-reject" data-id="${q.id}">Reject</button>`:q.status==='review'?`<button class="btn sm pri" data-act="rq-retry" data-id="${q.id}">Try again</button> <button class="btn sm ghost" data-act="rq-reject" data-id="${q.id}">Reject</button>`:q.status==='rejected'?`<button class="btn sm ghost" data-act="rq-retry" data-id="${q.id}">Apply</button>`:'';
   const tbl=`<div class="tbl-wrap"><table class="cards"><thead><tr><th>Sent</th><th>By</th><th>Type</th><th>Student</th><th>From</th><th>To</th><th>Paid</th><th>Money back to</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>
    ${rows.map(q=>`<tr><td data-l="Sent">${fmtWhen(q.created_at)}</td><td data-l="By" class="ar" dir="auto">${esc(q.sent_by||'')}</td>
     <td data-l="Type"><span class="pill ${RQ_K[q.kind][1]}">${RQ_K[q.kind][0]}</span></td>
@@ -1012,12 +1026,17 @@ function requestsView(){const L=S.d.rq;const link=S.d.rqCode?location.origin+'/r
     <td data-l="Paid" class="n">${paid(q)}</td>
     <td data-l="Money back to">${q.kind==='withdraw'?`${esc(q.refund_method||'')}<span class="s num">${esc(q.refund_number||'')}</span><span class="s ar" dir="auto">${esc(q.refund_name||'')}</span>`:'—'}</td>
     <td data-l="Reason" class="ar" dir="auto">${esc(q.reason||'')}${q.session_reached?`<span class="s">Reached: ${esc(q.session_reached)}</span>`:''}${q.extra_due?`<span class="s"><b>Has to pay ${egp(+q.extra_due)} more</b></span>`:''}${q.notes?`<span class="s">${esc(q.notes)}</span>`:''}</td>
-    <td data-l="Status"><span class="pill ${RQ_S[q.status][1]}">${RQ_S[q.status][0]}</span><span class="s">${esc(q.result||'')}</span></td><td>${act(q)}</td></tr>`).join('')||`<tr><td colspan="11" class="empty">No requests yet. Send the link to the mentors' team leaders.</td></tr>`}
+    <td data-l="Status"><span class="pill ${RQ_S[q.status][1]}">${q.status==='pending'&&RQ_NEEDS_OK(q)?'Waiting your approval':RQ_S[q.status][0]}</span><span class="s">${esc(q.result||'')}</span></td><td>${act(q)}</td></tr>`).join('')||`<tr><td colspan="11" class="empty">No requests yet. Send the link to the mentors' team leaders.</td></tr>`}
   </tbody></table></div>`;
   return head+kp+tabs+tbl}
 async function rqAct(act,a,id){
   if(act==='rq-tab'){S.rq.tab=a.dataset.k;render();return}
   if(act==='rq-copy'){try{await navigator.clipboard.writeText(a.dataset.link);toast('Link copied — send it to the mentors\' team leaders')}catch(e){prompt('Copy the link',a.dataset.link)}return}
+  if(act==='rq-approve'){const q=(S.d.rq||[]).find(x=>String(x.id)===String(id));if(!q)return;
+    if(!confirm((q.kind==='defer'?'Approve the deferral':'Approve the group change')+' for '+(q.student_name||q.phone)+'?\nThe student moves in the round Google Sheet and the reservation is updated.'))return;
+    a.disabled=true;toast('Applying…');let st='applied',res;
+    try{res=await approveRequest(q);if(res&&res.review){st='review';res=res.review}}catch(err){st='review';res=errMsg(err)}
+    await guard(()=>Q(S.sb.from('round_requests').update({status:st,result:res,handled_at:new Date().toISOString(),handled_by:S.me.id}).eq('id',q.id)),st==='applied'?'Done ✓':'Needs your check');loadView();return}
   if(act==='rq-retry'){await guard(()=>Q(S.sb.from('round_requests').update({status:'pending',result:null}).eq('id',id)),'Trying again…');loadView();return}
   if(act==='rq-reject'){if(!confirm('Reject this request? Nothing changes in the rounds.'))return;await guard(()=>Q(S.sb.from('round_requests').update({status:'rejected',handled_at:new Date().toISOString(),handled_by:S.me.id}).eq('id',id)),'Rejected');loadView();return}
 }
@@ -2009,7 +2028,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=79;
+const APP_VER=80;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;

@@ -18,6 +18,7 @@ function doPost(e) {
     if (body.action === 'scan') { checkAdmin(body.access_token); return out(scanLeads(body)); }
     if (body.action === 'color') { checkAdmin(body.access_token); return out(colorLeads(body)); }
     if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
+    if (body.action === 'move') { checkAdmin(body.access_token); return out(moveInSheet(body)); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
     return out({ ok: true, url: ss.getUrl(), id: ss.getId() });
@@ -346,4 +347,76 @@ function colorLeads(b) {
   const width = dm ? 8 : 2; let n = 0;
   (b.rows || []).forEach(function (r) { r = Number(r); if (r > 1 || !dm) { ws.getRange(r, 1, 1, width).setBackground(b.color || '#fce5cd'); n++; } });
   return { ok: true, colored: n };
+}
+
+/* ================= deferral / group change approved by an admin → move the student in the round sheet =================
+   body: { kind: 'defer'|'transfer', phone, email, course, from_round, to_round, to_place }
+   Marketing: the round tab keeps the student; a group change rewrites the place and moves the row between place tabs;
+   a deferral copies the row to the new round tab (and its place tab), notes it on both rows and greys the old one.
+   Graphic / Editing / PR: one tab per round; a group change rewrites Location, a deferral copies the row to the new
+   round's tab and marks the old one "Moved round". */
+function moveInSheet(b) {
+  const course = String(b.course || '');
+  const kind = /pr/i.test(course) ? 'pr' : /graphic/i.test(course) ? 'graphic' : /edit/i.test(course) ? 'editing' : 'marketing';
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try { return kind === 'marketing' ? moveMarketing(b) : moveTable(kind, b); } finally { lock.releaseLock(); }
+}
+function moveMarketing(b) {
+  const ss = SpreadsheetApp.openById(SHEETS.marketing); const tabs = ss.getSheets(); const names = tabs.map(function (t) { return t.getName(); });
+  const isRoundTab = function (nm) { return /round\s*\d+|alex\s*\d+|r\s*\d+/i.test(nm); };
+  const findRound = function (rname) { const n = roundNum(rname); const alex = /alex|اسكندر/i.test(rname || ''); if (!n) return -1;
+    for (let i = 0; i < names.length; i++) if (roundNum(names[i]) === n && (alex ? /alex/i.test(names[i]) : /round/i.test(names[i]))) return i; return -1; };
+  const placeTabs = function (ri) { const o = []; for (let i = ri + 1; i < names.length && !isRoundTab(names[i]); i++) o.push(i); return o; };
+  const findPlace = function (ri, loc) { const w = norm(loc).replace(/[·•\-–،,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ');
+    const lw = w.slice(0, /^(مصر|مدينه|وسط)$/.test(w[0]) ? 2 : 1).join(' '); if (!lw) return -1;
+    const pt = placeTabs(ri); for (let j = 0; j < pt.length; j++) if (norm(names[pt[j]]).indexOf(lw) === 0) return pt[j]; return -1; };
+  const ph = digits10(b.phone);
+  let si = findRound(b.from_round); let srow = si >= 0 ? (hasPhone(tabs[si], 4, 1, ph) || hasEmail(tabs[si], 1, b.email)) : 0;
+  if (!srow) for (let i = 0; i < names.length; i++) if (isRoundTab(names[i])) { const r = hasPhone(tabs[i], 4, 1, ph); if (r) { si = i; srow = r; break; } }
+  if (!srow) throw new Error('The student is not in ' + ss.getName());
+  const sws = tabs[si]; const row = sws.getRange(srow, 1, 1, 11).getValues()[0]; const done = [];
+  const addTo = function (t, vals) { const ws = tabs[t]; if (hasPhone(ws, 4, 1, ph)) { done.push('already in ' + names[t]); return; }
+    const pos = findInsertRow(ws, 1); if (pos.below) ws.insertRowBefore(pos.row);
+    if (pos.row > 1) ws.getRange(pos.row - 1, 1, 1, 11).copyTo(ws.getRange(pos.row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    ws.getRange(pos.row, 1, 1, 11).setValues([vals]); done.push(names[t].trim() + ' row ' + pos.row); };
+  // out of the old place tab
+  placeTabs(si).forEach(function (i) { const r = hasPhone(tabs[i], 4, 1, ph); if (r) { tabs[i].deleteRow(r); done.push('removed from ' + names[i].trim()); } });
+  if (b.kind === 'transfer') {
+    const pi = findPlace(si, b.to_place); const place = pi >= 0 ? names[pi].trim() : String(b.to_place || '').trim();
+    sws.getRange(srow, 8).setValue(place); done.push(names[si].trim() + ' row ' + srow + ' → ' + place);
+    if (pi >= 0) { const v = row.slice(); v[7] = place; addTo(pi, v); }
+  } else {
+    const ti = findRound(b.to_round); if (ti < 0) throw new Error('No tab for "' + b.to_round + '" in ' + ss.getName());
+    const pi = b.to_place ? findPlace(ti, b.to_place) : -1; const place = pi >= 0 ? names[pi].trim() : String(b.to_place || '').trim();
+    const v = row.slice(); v[7] = place; v[9] = [String(row[9] || '').trim(), 'تأجيل من ' + names[si].trim()].filter(String).join(' / ');
+    addTo(ti, v); if (pi >= 0) addTo(pi, v);
+    sws.getRange(srow, 10).setValue([String(row[9] || '').trim(), 'اتأجل لـ ' + names[ti].trim()].filter(String).join(' / '));
+    sws.getRange(srow, 1, 1, 11).setBackground('#d9d9d9'); done.push(names[si].trim() + ' row ' + srow + ' greyed');
+  }
+  return { ok: true, sheet: ss.getName(), done: done };
+}
+function moveTable(kind, b) {
+  const ss = SpreadsheetApp.openById(kind === 'pr' ? SHEETS.pr : SHEETS.graphic); const tabs = ss.getSheets();
+  const want = kind === 'pr' ? /pr/i : kind === 'editing' ? /edit/i : /graphic/i; const ph = digits10(b.phone);
+  let ws = null, srow = 0;
+  tabs.forEach(function (t) { if (!srow && want.test(t.getName())) { const r = hasPhone(t, 4, 2, ph) || hasEmail(t, 2, b.email); if (r) { ws = t; srow = r; } } });
+  if (!srow) throw new Error('The student is not in ' + ss.getName());
+  const lists = ss.getSheetByName('Lists'); const L = lists ? lists.getRange(2, 1, 59, 5).getDisplayValues() : [];
+  const col = function (c) { return L.map(function (row) { return String(row[c]).trim(); }).filter(String); };
+  const pick = function (list, v) { const nv = norm(v); for (let i = 0; i < list.length; i++) if (norm(list[i]) === nv) return list[i]; for (let i = 0; i < list.length; i++) if (nv && norm(list[i]).split(' ')[0] === nv.split(' ')[0]) return list[i]; return ''; };
+  const places = col(3), statuses = col(4);
+  let place = ''; const loc = String(b.to_place || ''); for (let i = 0; i < LOC_EN.length; i++) if (LOC_EN[i][0].test(loc)) { place = pick(places, LOC_EN[i][1]); break; }
+  if (!place && loc) place = pick(places, loc) || loc;
+  const done = [];
+  if (b.kind === 'transfer') { if (place) ws.getRange(srow, 10).setValue(place); done.push(ws.getName() + ' row ' + srow + ' → ' + (place || '—')); return { ok: true, sheet: ss.getName(), done: done }; }
+  const n = roundNum(b.to_round); let tw = null;
+  tabs.forEach(function (t) { if (!tw && want.test(t.getName()) && n && roundNum(t.getName()) === n) tw = t; });
+  if (!tw) throw new Error('No tab for "' + b.to_round + '" in ' + ss.getName());
+  const row = ws.getRange(srow, 2, 1, 12).getValues()[0];
+  if (!hasPhone(tw, 4, 2, ph)) { const v = row.slice(); if (place) v[8] = place; v[10] = ''; v[11] = [String(row[11] || '').trim(), 'تأجيل من ' + ws.getName()].filter(String).join(' / ');
+    const pos = findInsertRow(tw, 2); tw.getRange(pos.row, 2, 1, 12).setValues([v]); done.push(tw.getName() + ' row ' + pos.row); } else done.push('already in ' + tw.getName());
+  const st = pick(statuses, 'Moved round'); if (st) ws.getRange(srow, 12).setValue(st);
+  ws.getRange(srow, 13).setValue([String(row[11] || '').trim(), 'اتأجل لـ ' + tw.getName()].filter(String).join(' / '));
+  done.push(ws.getName() + ' row ' + srow + ' marked moved');
+  return { ok: true, sheet: ss.getName(), done: done };
 }
