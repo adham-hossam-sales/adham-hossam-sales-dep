@@ -953,9 +953,9 @@ async function dayXlsx(day,btn){
     {name:'Refunds',rows:rfRows,empty:'No refunds on '+day,money:['Paid before (EGP)','Course price (EGP)','Suggested (EGP)','Requested (EGP)','Approved (EGP)'],links:['Transfer screenshot']},
     {name:'Summary',rows:sum.map(x=>({'Item':x[''],'Value':x[' ']}))}],`sales-day-${day}.xlsx`);return {res:resRows.length,rf:rfRows.length}}
 /* ================= deferral / withdrawal / group-change requests (sent from the mentors' link) ================= */
-const RQ_K={defer:['Deferral','blue'],withdraw:['Withdrawal','red'],transfer:['Group change','accent']};
+const RQ_K={defer:['Deferral','blue'],withdraw:['Withdrawal + refund','red'],transfer:['Group change','accent'],remove:['Left, no refund','red'],hold:['Hold','amber']};
 const RQ_S={pending:['Waiting','amber'],applied:['Done','green'],review:['Needs your check','red'],rejected:['Rejected','']};
-const RQ_TABS=[['all','All',()=>true],['review','Needs your check',q=>q.status==='review'||q.status==='pending'],['defer','Deferrals',q=>q.kind==='defer'],['withdraw','Withdrawals',q=>q.kind==='withdraw'],['transfer','Group changes',q=>q.kind==='transfer']];
+const RQ_TABS=[['all','All',()=>true],['review','Needs your check',q=>q.status==='review'||q.status==='pending'],['defer','Deferrals',q=>q.kind==='defer'],['withdraw','Withdrawals',q=>q.kind==='withdraw'||q.kind==='remove'],['hold','Hold',q=>q.kind==='hold'],['transfer','Group changes',q=>q.kind==='transfer']];
 async function rqMoved(rn){try{const L=await Q(S.sb.from('round_requests').select('phone').eq('status','applied').eq('kind','defer').eq('from_round',rn));return new Set(L.map(x=>digits(x.phone)))}catch(e){return new Set()}}
 async function rqEntry(q){if(q.entry_id){const e=await Q(S.sb.from('round_entries').select('*').eq('id',q.entry_id).maybeSingle());if(e)return {e}}
   const d=digits(q.phone);if(d.length<9)return {why:'The phone number is not complete'};const es=await Q(S.sb.from('round_entries').select('*').ilike('phone','%'+d+'%'));
@@ -967,13 +967,21 @@ async function applyOneRequest(q){const {e,why}=await rqEntry(q);if(!e)return {r
       notes:note('سحب'+(q.reason?': '+q.reason:'')+(q.refund_method?' · الفلوس ترجع على '+q.refund_method+' '+(q.refund_number||'')+' باسم '+(q.refund_name||''):''))}).eq('id',e.id));
     markSheetRed({phone:e.phone,email:e.email},'withdraw');
     return 'Marked Withdrawn in '+r.name}
+  if(q.kind==='remove'){await Q(S.sb.from('round_entries').update({status:'Withdrawn',source:'request',status_set_at:now,status_set_by:S.me.id,
+      notes:note('خرج من الجروب من غير ريفند'+(q.reason?': '+q.reason:''))}).eq('id',e.id));
+    markSheetRed({phone:e.phone,email:e.email},'withdraw');
+    return 'Marked as left (no refund) in '+r.name}
+  if(q.kind==='hold'){await Q(S.sb.from('round_entries').update({status:'Later start',source:'request',status_set_at:now,status_set_by:S.me.id,
+      notes:note('Hold'+(q.reason?': '+q.reason:''))}).eq('id',e.id));
+    return 'On hold in '+r.name}
+  const due=q.extra_due?' · لازم يدفع فرق '+q.extra_due:'';
   if(q.kind==='transfer'){const g=await grp(q.to_group_id);if(!g)return {review:'The new group no longer exists'};
-    await Q(S.sb.from('round_entries').update({group_id:g.id,location:gl(g),source:'request',notes:note('اتحول من '+(e.location||'—')+' لـ '+gl(g))}).eq('id',e.id));
+    await Q(S.sb.from('round_entries').update({group_id:g.id,location:gl(g),source:'request',notes:note('اتحول من '+(e.location||'—')+' لـ '+gl(g)+due)}).eq('id',e.id));
     return 'Moved to '+gl(g)+' in '+r.name}
   if(!q.to_round)return {review:'No round to defer to'};const t=await ensureRound(q.to_round,'Cairo');if(t.id===e.round_id)return {review:'The student is already in '+t.name};
   const g=await grp(q.to_group_id);const mx=((await Q(S.sb.from('round_entries').select('sort').eq('round_id',t.id).order('sort',{ascending:false}).limit(1)))[0]||{}).sort||0;
   await Q(S.sb.from('round_entries').update({round_id:t.id,status:'Deferred in',group_id:g?g.id:null,location:g?gl(g):null,sort:mx+1,source:'request',status_set_at:now,status_set_by:S.me.id,
-    notes:note('تأجيل من '+r.name+(e.location?' ('+e.location+')':'')+(q.reason?' · '+q.reason:''))}).eq('id',e.id));
+    notes:note('تأجيل من '+r.name+(e.location?' ('+e.location+')':'')+(q.reason?' · '+q.reason:'')+due)}).eq('id',e.id));
   return 'Moved from '+r.name+' to '+t.name+(g?' · '+gl(g):' · no group yet')}
 async function applyRequests(){if(!S.me||!isAdmin()||S._rqBusy)return 0;S._rqBusy=true;let n=0;
   try{const L=await Q(S.sb.from('round_requests').select('*').eq('status','pending').order('created_at'));
@@ -990,7 +998,7 @@ function requestsView(){const L=S.d.rq;const link=S.d.rqCode?location.origin+'/r
   const head=`<div class="head"><div><h1>Deferrals & Withdrawals</h1><div class="sub">Requests the mentors' team leaders send from their link. The system applies them to the rounds by itself: deferrals move the student, withdrawals turn red, group changes move them to the new time. Anything it cannot match waits here for you.</div></div><div class="sp"></div>${link?`<button class="btn" data-act="rq-copy" data-link="${esc(link)}">Copy the mentors' link</button>`:''}</div>`;
   if(!L)return head+'<div class="card"><span class="spin"></span></div>';
   const m0=today().slice(0,7);const tm=L.filter(q=>(q.created_at||'').slice(0,7)===m0);
-  const kp=`<div class="kpis">${kpi('Deferrals this month',tm.filter(q=>q.kind==='defer').length,'')}${kpi('Withdrawals this month',tm.filter(q=>q.kind==='withdraw').length,'')}${kpi('Group changes this month',tm.filter(q=>q.kind==='transfer').length,'')}${kpi('Need your check',L.filter(q=>q.status==='review'||q.status==='pending').length,'',L.some(q=>q.status==='review'))}</div>`;
+  const kp=`<div class="kpis">${kpi('Deferrals this month',tm.filter(q=>q.kind==='defer').length,'')}${kpi('Withdrawals this month',tm.filter(q=>q.kind==='withdraw'||q.kind==='remove').length,'')}${kpi('Group changes this month',tm.filter(q=>q.kind==='transfer').length,'')}${kpi('Need your check',L.filter(q=>q.status==='review'||q.status==='pending').length,'',L.some(q=>q.status==='review'))}</div>`;
   const tabs=`<div class="tabs">${RQ_TABS.map(([k,t,f])=>`<button data-act="rq-tab" data-k="${k}" class="${S.rq.tab===k?'on':''}">${t} · ${L.filter(f).length}</button>`).join('')}</div>`;
   const rows=L.filter((RQ_TABS.find(t=>t[0]===S.rq.tab)||RQ_TABS[0])[2]);
   const paid=q=>{const e=S.d.rqE[q.entry_id];if(!e)return '—';return `${e.deposit!=null?egp(e.deposit):'—'}<span class="s">${esc(e.plan||'')}</span>`};
@@ -1000,10 +1008,10 @@ function requestsView(){const L=S.d.rq;const link=S.d.rqCode?location.origin+'/r
     <td data-l="Type"><span class="pill ${RQ_K[q.kind][1]}">${RQ_K[q.kind][0]}</span></td>
     <td data-l="Student" class="ar" dir="auto">${esc(q.student_name||'—')}<span class="s num">${esc(q.phone||'')}</span></td>
     <td data-l="From">${esc(q.from_round||'—')}<span class="s ar" dir="auto">${esc(q.from_group||'')}</span></td>
-    <td data-l="To">${q.kind==='withdraw'?'—':esc(q.to_round||'—')}<span class="s ar" dir="auto">${esc(q.to_group||(q.kind==='defer'?'no group yet':''))}</span></td>
+    <td data-l="To">${['withdraw','remove','hold'].includes(q.kind)?'—':esc(q.to_round||'—')}<span class="s ar" dir="auto">${esc(q.to_group||(q.kind==='defer'?'no group yet':''))}</span></td>
     <td data-l="Paid" class="n">${paid(q)}</td>
     <td data-l="Money back to">${q.kind==='withdraw'?`${esc(q.refund_method||'')}<span class="s num">${esc(q.refund_number||'')}</span><span class="s ar" dir="auto">${esc(q.refund_name||'')}</span>`:'—'}</td>
-    <td data-l="Reason" class="ar" dir="auto">${esc(q.reason||'')}${q.session_reached?`<span class="s">Reached: ${esc(q.session_reached)}</span>`:''}${q.notes?`<span class="s">${esc(q.notes)}</span>`:''}</td>
+    <td data-l="Reason" class="ar" dir="auto">${esc(q.reason||'')}${q.session_reached?`<span class="s">Reached: ${esc(q.session_reached)}</span>`:''}${q.extra_due?`<span class="s"><b>Has to pay ${egp(+q.extra_due)} more</b></span>`:''}${q.notes?`<span class="s">${esc(q.notes)}</span>`:''}</td>
     <td data-l="Status"><span class="pill ${RQ_S[q.status][1]}">${RQ_S[q.status][0]}</span><span class="s">${esc(q.result||'')}</span></td><td>${act(q)}</td></tr>`).join('')||`<tr><td colspan="11" class="empty">No requests yet. Send the link to the mentors' team leaders.</td></tr>`}
   </tbody></table></div>`;
   return head+kp+tabs+tbl}
@@ -2001,7 +2009,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=78;
+const APP_VER=79;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
