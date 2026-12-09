@@ -485,7 +485,10 @@ function leadsQuery(sel,opts,tabOver){
   else if(tab==='later')qb=fuScope(qb).eq('status','Call Later');
   else if(tab==='res')qb=qb.eq('status','Reserved');
   else if(tab==='stale')qb=staleQ(qb);
-  if(tab==='all'&&!f.q.trim())qb=givenIn(qb,from,to);
+  /* booked clients follow the booking date of the period, not the day the number was given */
+  const byRes=!f.q.trim()&&Array.isArray(S._resIds)&&(tab==='res'||(tab==='all'&&f.status==='Reserved'));
+  if(byRes)qb=qb.in('id',S._resIds.length?S._resIds:['00000000-0000-0000-0000-000000000000']);
+  else if(tab==='all'&&!f.q.trim())qb=givenIn(qb,from,to);
   if(f.status)qb=qb.eq('status',f.status);
   if(f.course)qb=qb.eq('course',f.course);
   if(f.platform)qb=qb.eq('platform',f.platform);
@@ -501,6 +504,7 @@ async function loadDue(agent){let q=fuScope(S.sb.from('leads').select('*')).or(d
   if(asAgent())q=q.eq('agent_id',S.me.id);else if(agent)q=agent==='none'?q.is('agent_id',null):q.eq('agent_id',agent);
   const f=S.f;if(f.course)q=q.eq('course',f.course);if(f.platform)q=q.eq('platform',f.platform);return await Q(q)}
 async function loadLeads(){
+  {const [from,to]=periodRange();try{S._resIds=[...new Set(((await all(()=>S.sb.from('reservations').select('lead_id').gte('res_date',from).lte('res_date',to).neq('status','Cancelled')))||[]).map(x=>x.lead_id).filter(Boolean))]}catch(e){S._resIds=null}}
   const f=S.f;const fu=f.tab==='fu'||f.tab==='later';let qb=leadsQuery('*',{count:'exact'});
   qb=fu?qb.order('follow_up',{ascending:true}).order('follow_up_at',{ascending:true,nullsFirst:true}):qb.order('created_at',{ascending:false});
   const [r,due]=await Promise.all([Q(qb.range(f.page*PAGE,f.page*PAGE+PAGE-1)),
@@ -2028,7 +2032,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=80;
+const APP_VER=81;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
