@@ -1,0 +1,8 @@
+-- update-34 (applied 9/12 from the SQL editor): every phone number is one client.
+-- 4,447 numbers had more than one lead (mostly old-CRM imports). Per number one lead was kept: Reserved first, then the one
+-- with an active reservation, then the one with the latest activity. Its empty name/city/course/platform/notes were filled
+-- from the copies; an inactive or empty agent was replaced by the latest active agent of the copies. All lead_events,
+-- reservations, refund_requests, interns and lead_inbox rows of the copies were moved to it, calls_count/last_call_at
+-- recounted, and a New status was set to the last call's status when that call came after the assignment.
+-- 5,378 copies deleted. The trigger leads_no_reach_followup was off during the merge so no follow-ups were created.
+-- Backup: public.dedup_backup_9_12 (the leads as they were), public.dedup_map_9_12 (old_id -> new_id).
