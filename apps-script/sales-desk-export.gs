@@ -19,6 +19,7 @@ function doPost(e) {
     if (body.action === 'color') { checkAdmin(body.access_token); return out(colorLeads(body)); }
     if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
     if (body.action === 'move') { checkAdmin(body.access_token); return out(moveInSheet(body)); }
+    if (body.action === 'mirror') { checkAdmin(body.access_token); return out(mirrorTabs(body)); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
     return out({ ok: true, url: ss.getUrl(), id: ss.getId() });
@@ -419,4 +420,24 @@ function moveTable(kind, b) {
   ws.getRange(srow, 13).setValue([String(row[11] || '').trim(), 'اتأجل لـ ' + tw.getName()].filter(String).join(' / '));
   done.push(ws.getName() + ' row ' + srow + ' marked moved');
   return { ok: true, sheet: ss.getName(), done: done };
+}
+
+/* ================= mirror the team's round sheet into the system round sheet (admin) =================
+   body: { src, dst, tabs: [names], keep: { tabName: [[A..K], ...] } }
+   Each tab of dst becomes the same as src (values, backgrounds, font colours, columns A:K); the rows in keep
+   (bookings made on the system that the team has not copied yet) are added after the last row. */
+function mirrorTabs(b) {
+  const S = SpreadsheetApp.openById(b.src), D = SpreadsheetApp.openById(b.dst); const done = []; const nc = 11;
+  (b.tabs || []).forEach(function (name) {
+    const s = S.getSheetByName(name), d = D.getSheetByName(name);
+    if (!s || !d) { done.push(name + ': missing'); return; }
+    const nr = Math.max(s.getLastRow(), 1); const keep = (b.keep && b.keep[name]) || [];
+    const rg = s.getRange(1, 1, nr, nc); const v = rg.getValues(), bg = rg.getBackgrounds(), fc = rg.getFontColors();
+    const need = nr + keep.length + 5; if (d.getMaxRows() < need) d.insertRowsAfter(d.getMaxRows(), need - d.getMaxRows());
+    const dl = d.getLastRow(); if (dl > 0) d.getRange(1, 1, dl, nc).clearContent().setBackground(null);
+    d.getRange(1, 1, nr, nc).setValues(v).setBackgrounds(bg).setFontColors(fc);
+    if (keep.length) d.getRange(nr + 1, 1, keep.length, nc).setValues(keep.map(function (r) { r = r.slice(0, nc); while (r.length < nc) r.push(''); return r; }));
+    done.push(name + ': ' + nr + ' rows' + (keep.length ? ' + ' + keep.length + ' from the system' : ''));
+  });
+  return { ok: true, done: done };
 }
