@@ -19,6 +19,7 @@ function doPost(e) {
     if (body.action === 'color') { checkAdmin(body.access_token); return out(colorLeads(body)); }
     if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
     if (body.action === 'move') { checkAdmin(body.access_token); return out(moveInSheet(body)); }
+    if (body.action === 'tlreq') return out(tlRequest(body));
     if (body.action === 'mirror') { checkAdmin(body.access_token); return out(mirrorTabs(body)); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
@@ -165,6 +166,13 @@ function reserveToSheet(b) {
   } finally { lock.releaseLock(); }
 }
 
+// a new row copies the format of the row above, but never its withdrawn / refunded red or moved grey
+function clearMarkColors(rg) {
+  const bg = rg.getBackgrounds()[0];
+  const out = bg.map(function (c) { c = String(c || '').toLowerCase(); return (c === '#ff0000' || c === '#d9d9d9') ? '#ffffff' : c; });
+  rg.setBackgrounds([out]);
+}
+
 function roundNum(s) { const m = String(s || '').match(/(\d+)/); return m ? m[1] : null; }
 
 function findInsertRow(ws, firstDataRow) {
@@ -225,7 +233,7 @@ function writeMarketing(r, x) {
     let lastDate = '';
     if (pos.row > 1) { const av = ws.getRange(1, 1, pos.row - 1, 1).getDisplayValues(); for (let i = av.length - 1; i >= 0; i--) if (String(av[i][0]).trim()) { lastDate = String(av[i][0]).trim(); break; } }
     const row = [lastDate === dm ? '' : dm, '', (r.client_name || 'Unknown'), phoneVal, Number(r.amount) || '', recv, agent, locText, plan, notes, r.email || ''];
-    if (pos.row > 1) ws.getRange(pos.row - 1, 1, 1, 11).copyTo(ws.getRange(pos.row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    if (pos.row > 1) { ws.getRange(pos.row - 1, 1, 1, 11).copyTo(ws.getRange(pos.row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false); clearMarkColors(ws.getRange(pos.row, 1, 1, 11)); }
     ws.getRange(pos.row, 1, 1, 11).setValues([row]);
     done.push({ tab: names[ti], row: pos.row });
   });
@@ -378,7 +386,7 @@ function moveMarketing(b) {
   const sws = tabs[si]; const row = sws.getRange(srow, 1, 1, 11).getValues()[0]; const done = [];
   const addTo = function (t, vals) { const ws = tabs[t]; if (hasPhone(ws, 4, 1, ph)) { done.push('already in ' + names[t]); return; }
     const pos = findInsertRow(ws, 1); if (pos.below) ws.insertRowBefore(pos.row);
-    if (pos.row > 1) ws.getRange(pos.row - 1, 1, 1, 11).copyTo(ws.getRange(pos.row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    if (pos.row > 1) { ws.getRange(pos.row - 1, 1, 1, 11).copyTo(ws.getRange(pos.row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false); clearMarkColors(ws.getRange(pos.row, 1, 1, 11)); }
     ws.getRange(pos.row, 1, 1, 11).setValues([vals]); done.push(names[t].trim() + ' row ' + pos.row); };
   // out of the old place tab
   placeTabs(si).forEach(function (i) { const r = hasPhone(tabs[i], 4, 1, ph); if (r) { tabs[i].deleteRow(r); done.push('removed from ' + names[i].trim()); } });
@@ -440,4 +448,31 @@ function mirrorTabs(b) {
     done.push(name + ': ' + nr + ' rows' + (keep.length ? ' + ' + keep.length + ' from the system' : ''));
   });
   return { ok: true, done: done };
+}
+
+
+/* ================= team leader requests from request.html → their own sheet, one tab per kind =================
+   No login on that page: the link code is checked against the Sales Desk (same check the page itself uses). */
+const TL_SHEET = '1WiOJTITm1EVOVuZq6MehmbUcJdb64gnrvPuQVyMRav0';
+const TL_TABS = { defer: 'تأجيل', transfer: 'تحويل جروب', withdraw: 'سحب وريفند', remove: 'خروج من غير ريفند', hold: 'Hold' };
+function tlRequest(b) {
+  const code = String(b.code || '');
+  const chk = UrlFetchApp.fetch(SB_URL + '/rest/v1/rpc/rr_targets', { method: 'post', contentType: 'application/json',
+    headers: { apikey: SB_ANON, Authorization: 'Bearer ' + SB_ANON }, payload: JSON.stringify({ p_code: code }), muteHttpExceptions: true });
+  if (!code || chk.getResponseCode() !== 200) throw new Error('bad link');
+  const p = b.p || {}; const tab = TL_TABS[p.kind]; if (!tab) throw new Error('unknown request');
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const ws = SpreadsheetApp.openById(TL_SHEET).getSheetByName(tab); if (!ws) throw new Error('no tab ' + tab);
+    const head = ws.getRange(1, 1, 1, ws.getLastColumn()).getDisplayValues()[0];
+    const v = {
+      'التاريخ': Utilities.formatDate(new Date(), 'Africa/Cairo', 'dd/MM/yyyy HH:mm'), 'التيم ليدر': p.sent_by, 'اسم الطالب': p.student_name,
+      'رقم الطالب': p.phone ? "'" + p.phone : '', 'الراوند': p.from_round, 'الجروب': p.from_group,
+      'الراوند الجديدة': p.to_round, 'المعاد الجديد': p.to_group || (p.kind === 'defer' ? 'لسه مش محدد' : ''), 'الجروب الجديد': p.to_group,
+      'فرق مطلوب': p.extra_due, 'الفلوس ترجع على': p.refund_method, 'رقم المحفظة / انستا باي': p.refund_number ? "'" + p.refund_number : '',
+      'باسم': p.refund_name, 'السبب': p.reason, 'وصل لحد سيشن': p.session_reached, 'ملاحظات': p.notes };
+    const row = head.map(function (h) { const x = v[String(h).trim()]; return x == null ? '' : String(x); });
+    ws.appendRow(row);
+    return { ok: true, tab: tab, row: ws.getLastRow() };
+  } finally { lock.releaseLock(); }
 }
