@@ -1,0 +1,4 @@
+-- update-38 (12/12): follow-up trigger + request link fix (both applied in the SQL editor)
+-- 1) leads_no_reach_followup: a client already in Follow-up that gets an update leaves Follow-up unless a future day/time is picked;
+--    No Answer / Not Available still comes back tomorrow automatically on the first update. Backup of cleared rows: fu_backup_12_12.
+-- 2) rr_submit: extra_due was in VALUES but missing from the column list (every request from request.html failed). Added extra_due to the column list.
