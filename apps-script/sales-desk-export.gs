@@ -454,7 +454,7 @@ function mirrorTabs(b) {
 /* ================= team leader requests from request.html → their own sheet, one tab per kind =================
    No login on that page: the link code is checked against the Sales Desk (same check the page itself uses). */
 const TL_SHEET = '1WiOJTITm1EVOVuZq6MehmbUcJdb64gnrvPuQVyMRav0';
-const TL_TABS = { defer: 'تأجيل', transfer: 'تحويل جروب', withdraw: 'سحب وريفند', remove: 'خروج من غير ريفند', hold: 'Hold' };
+const TL_TABS = { defer: 'Deferral', transfer: 'Group Change', withdraw: 'Withdraw & Refund', remove: 'Left - No Refund', hold: 'Hold' };
 function tlRequest(b) {
   const code = String(b.code || '');
   const chk = UrlFetchApp.fetch(SB_URL + '/rest/v1/rpc/rr_targets', { method: 'post', contentType: 'application/json',
@@ -466,11 +466,11 @@ function tlRequest(b) {
     const ws = SpreadsheetApp.openById(TL_SHEET).getSheetByName(tab); if (!ws) throw new Error('no tab ' + tab);
     const head = ws.getRange(1, 1, 1, ws.getLastColumn()).getDisplayValues()[0];
     const v = {
-      'التاريخ': Utilities.formatDate(new Date(), 'Africa/Cairo', 'dd/MM/yyyy HH:mm'), 'التيم ليدر': p.sent_by, 'اسم الطالب': p.student_name,
-      'رقم الطالب': p.phone ? "'" + p.phone : '', 'الراوند': p.from_round, 'الجروب': p.from_group,
-      'الراوند الجديدة': p.to_round, 'المعاد الجديد': p.to_group || (p.kind === 'defer' ? 'لسه مش محدد' : ''), 'الجروب الجديد': p.to_group,
-      'فرق مطلوب': p.extra_due, 'الفلوس ترجع على': p.refund_method, 'رقم المحفظة / انستا باي': p.refund_number ? "'" + p.refund_number : '',
-      'باسم': p.refund_name, 'السبب': p.reason, 'وصل لحد سيشن': p.session_reached, 'ملاحظات': p.notes };
+      'Date': Utilities.formatDate(new Date(), 'Africa/Cairo', 'dd/MM/yyyy HH:mm'), 'Team Leader': p.sent_by, 'Student Name': p.student_name,
+      'Student Phone': p.phone ? "'" + p.phone : '', 'Round': p.from_round, 'Group': p.from_group,
+      'New Round': p.to_round, 'New Group': p.to_group || (p.kind === 'defer' ? 'Not decided yet' : ''),
+      'Extra Due': p.extra_due, 'Refund To': p.refund_method, 'Wallet / InstaPay': p.refund_number ? "'" + p.refund_number : '',
+      'Account Name': p.refund_name, 'Reason': p.reason, 'Last Session': p.session_reached, 'Notes': p.notes };
     const row = head.map(function (h) { const x = v[String(h).trim()]; return x == null ? '' : String(x); });
     ws.appendRow(row);
     return { ok: true, tab: tab, row: ws.getLastRow() };

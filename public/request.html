@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>طلب تأجيل أو سحب أو تحويل · Adham Hossam</title>
+<title>Deferral, Withdrawal & Group Change Requests · Adham Hossam</title>
 <link rel="icon" href="/favicon.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -56,67 +56,67 @@
 </style>
 </head>
 <body>
-<header><div class="in"><img src="/logo.png" alt="" onerror="this.style.display='none'"><div><h1>طلب تأجيل أو سحب أو تحويل</h1><p>Sales: تأجيل أو تحويل جروب · Team Leader: كل الطلبات</p></div></div></header>
+<header><div class="in"><img src="/logo.png" alt="" onerror="this.style.display='none'"><div><h1>Student Requests</h1><p>Sales: deferral or group change · Team Leader: all requests</p></div></div></header>
 <main>
-  <div id="bad" class="card hide"><b>اللينك ده مش شغال.</b><div class="note">اطلب اللينك الصحيح من أسر.</div></div>
+  <div id="bad" class="card hide"><b>This link is not valid.</b><div class="note">Ask Asser for the correct link.</div></div>
 
   <form id="f" class="hide" autocomplete="off">
     <div class="card">
-      <div class="step">١ · انت مين</div>
+      <div class="step">1 · Who are you</div>
       <div class="seg" id="role"><button type="button" data-r="sales">Sales</button><button type="button" data-r="tl">Team Leader</button></div>
       <div id="rln" class="note"></div>
-      <label for="by">اسمك <i>*</i></label>
-      <input id="by" required placeholder="مثلاً: نهى">
+      <label for="by">Your name <i>*</i></label>
+      <input id="by" required placeholder="e.g. Noha">
     </div>
 
     <div class="card">
-      <div class="step">٢ · الطالب</div>
-      <label for="ph">رقم الطالب <i>*</i></label>
-      <div class="row"><input id="ph" inputmode="tel" required placeholder="01xxxxxxxxx" style="flex:2"><button type="button" class="sec" id="find">دوّر</button></div>
+      <div class="step">2 · The student</div>
+      <label for="ph">Student phone <i>*</i></label>
+      <div class="row"><input id="ph" inputmode="tel" required placeholder="01xxxxxxxxx" style="flex:2"><button type="button" class="sec" id="find">Search</button></div>
       <div id="res"></div>
       <div id="manual" class="hide">
-        <div class="warn">الرقم ده مش لاقيينه في أي راوند. اكتب بياناته والطلب هيتراجع قبل ما يتنفذ.</div>
-        <label for="mn">اسم الطالب <i>*</i></label><input id="mn">
-        <div class="row"><div><label for="mr">الراوند</label><input id="mr" placeholder="مثلاً: Round 41"></div><div><label for="mg">الجروب</label><input id="mg" placeholder="مثلاً: التجمع السبت ٢"></div></div>
+        <div class="warn">This number is not in any round. Enter the details; the request will be checked before it is applied.</div>
+        <label for="mn">Student name <i>*</i></label><input id="mn">
+        <div class="row"><div><label for="mr">Round</label><input id="mr" placeholder="e.g. Round 41"></div><div><label for="mg">Group</label><input id="mg" placeholder="e.g. Tagamoa Saturday 2"></div></div>
       </div>
     </div>
 
     <div class="card">
-      <div class="step">٣ · الطلب</div>
-      <div id="pickrole" class="note">اختار الأول انت Sales ولا Team Leader.</div>
-      <div class="seg wrap hide" id="kinds"><button type="button" class="defer" data-k="defer">تأجيل من راوند لراوند</button><button type="button" class="transfer" data-k="transfer">تحويل جروب</button><button type="button" class="withdraw tlonly" data-k="withdraw">سحب وريفند</button><button type="button" class="remove tlonly" data-k="remove">خروج من غير ريفند</button><button type="button" class="hold tlonly" data-k="hold">Hold</button></div>
-      <div id="rmn" class="note hide">للي اتشال من الجروب أو مش عايز يكمل ومش هياخد فلوس. الصف بتاعه هيتلون أحمر في شيت الراوند.</div>
-      <div id="hdn" class="note hide">للي لسه مش محدد هيكمل ولا هيأجل ولا هيسحب. هيفضل في الراوند لحد ما يتحدد.</div>
+      <div class="step">3 · The request</div>
+      <div id="pickrole" class="note">Choose Sales or Team Leader first.</div>
+      <div class="seg wrap hide" id="kinds"><button type="button" class="defer" data-k="defer">Defer to another round</button><button type="button" class="transfer" data-k="transfer">Change group</button><button type="button" class="withdraw tlonly" data-k="withdraw">Withdraw &amp; refund</button><button type="button" class="remove tlonly" data-k="remove">Leave, no refund</button><button type="button" class="hold tlonly" data-k="hold">Hold</button></div>
+      <div id="rmn" class="note hide">For a student removed from the group or not continuing, with no refund. Their row turns red in the round sheet.</div>
+      <div id="hdn" class="note hide">For a student who has not decided yet whether to continue, defer or withdraw. They stay in the round until it is decided.</div>
       <div id="trf" class="hide">
-        <label for="ng">يتحول لأنهي جروب في نفس الراوند <i>*</i></label><select id="ng"></select>
+        <label for="ng">New group in the same round <i>*</i></label><select id="ng"></select>
         <div class="note" id="trn"></div>
       </div>
       <div id="dfr" class="hide">
-        <label for="tr">يأجل لأنهي راوند <i>*</i></label><select id="tr"></select>
-        <label for="tg">المعاد في الراوند الجديدة</label><select id="tg"></select>
+        <label for="tr">Defer to round <i>*</i></label><select id="tr"></select>
+        <label for="tg">Group in the new round</label><select id="tg"></select>
       </div>
       <div id="wdr" class="hide">
-        <label>الفلوس ترجع على <i>*</i></label>
-        <div class="seg" id="rmb"><button type="button" data-m="فودافون كاش">فودافون كاش</button><button type="button" data-m="انستا باي">انستا باي</button></div>
-        <label for="rn">رقم المحفظة أو انستا باي <i>*</i></label><input id="rn" inputmode="tel" placeholder="01xxxxxxxxx أو name@instapay">
-        <label for="rh">باسم مين <i>*</i></label><input id="rh" placeholder="الاسم زي ما هو على المحفظة أو الحساب">
+        <label>Refund to <i>*</i></label>
+        <div class="seg" id="rmb"><button type="button" data-m="Vodafone Cash">Vodafone Cash</button><button type="button" data-m="InstaPay">InstaPay</button></div>
+        <label for="rn">Wallet number or InstaPay <i>*</i></label><input id="rn" inputmode="tel" placeholder="01xxxxxxxxx or name@instapay">
+        <label for="rh">Account holder name <i>*</i></label><input id="rh" placeholder="Name as it appears on the wallet or account">
       </div>
-      <div id="xdb" class="hide"><label for="xd">فرق مطلوب يدفعه (لو فيه)</label><input id="xd" inputmode="numeric" placeholder="مثلاً: 500"></div>
-      <label for="rs">السبب <i>*</i></label>
+      <div id="xdb" class="hide"><label for="xd">Extra amount to pay (if any)</label><input id="xd" inputmode="numeric" placeholder="e.g. 500"></div>
+      <label for="rs">Reason <i>*</i></label>
       <select id="rs" required>
-        <option value="">— اختار —</option>
-        <option>ظروف مادية / مش قادر يدفع القسط</option><option>امتحانات / دراسة</option><option>شغل / مواعيد مش مناسبة</option>
-        <option>سفر</option><option>ظروف صحية</option><option>ظروف عائلية</option><option>مش عاجبه الكورس</option><option>مش بيرد خالص</option><option>سبب تاني</option>
+        <option value="">— Choose —</option>
+        <option>Financial / cannot pay the installment</option><option>Exams / studies</option><option>Work / timing does not suit</option>
+        <option>Travel</option><option>Health</option><option>Family</option><option>Does not like the course</option><option>Not answering at all</option><option>Other</option>
       </select>
-      <label for="ss">وصل لحد أنهي سيشن</label><input id="ss" placeholder="مثلاً: كونتنت ٢">
-      <label for="nt">ملاحظات</label><textarea id="nt" placeholder="أي تفاصيل تانية"></textarea>
+      <label for="ss">Last session attended</label><input id="ss" placeholder="e.g. Content 2">
+      <label for="nt">Notes</label><textarea id="nt" placeholder="Any other details"></textarea>
     </div>
 
-    <button class="pri" id="go" type="submit" disabled>ابعت الطلب</button>
+    <button class="pri" id="go" type="submit" disabled>Send request</button>
     <div class="err" id="err"></div>
   </form>
 
-  <div id="ok" class="card done hide"><div class="ic">✓</div><h2 style="margin:0 0 4px">الطلب وصل</h2><div class="sum" id="sum"></div><button class="sec" id="again">طلب جديد</button></div>
+  <div id="ok" class="card done hide"><div class="ic">✓</div><h2 style="margin:0 0 4px">Request sent</h2><div class="sum" id="sum"></div><button class="sec" id="again">New request</button></div>
 </main>
 <script>
 (function(){
@@ -125,12 +125,12 @@
   const code=new URLSearchParams(location.search).get('k')||'';
   const $=id=>document.getElementById(id);
   const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const ST={'Active':['A','في الراوند'],'Deferred in':['D','متأجل ليها'],'Deferred out':['D','متأجل منها'],'Withdrawn':['W','ساحب'],'Later start':['D','هيبدأ بعدين'],'Refunded':['W','ريفاند'],'Removed':['W','خرج من الجروب'],'Hold':['D','Hold']};
+  const ST={'Active':['A','In the round'],'Deferred in':['D','Deferred in'],'Deferred out':['D','Deferred out'],'Withdrawn':['W','Withdrawn'],'Later start':['D','Later start'],'Refunded':['W','Refunded'],'Removed':['W','Left the group'],'Hold':['D','Hold']};
   let targets=[],stu=null,kind='',found=false,rmeth='',role='';
   const GS='https://script.google.com/macros/s/AKfycbyk4hErTmIq3ELVo9LKmQLSi_wYhFxYiMIhtqTKl-w-e7jBsKtw5qDRKNgiZKwf4FKE/exec';
   try{$('by').value=localStorage.getItem('rr_by')||''}catch(e){}
   function setRole(r){role=r;document.querySelectorAll('#role button').forEach(x=>x.classList.toggle('on',x.dataset.r===r));$('kinds').classList.toggle('hide',!r);$('pickrole').classList.toggle('hide',!!r);document.querySelectorAll('#kinds .tlonly').forEach(x=>x.classList.toggle('hide',r!=='tl'));
-    $('rln').textContent=r==='sales'?'تقدر تطلب تأجيل من راوند لراوند أو تحويل جروب. الطلب بيوصل على السيستم في Deferrals & Withdrawals.':r==='tl'?'كل الطلبات متاحة. الطلب بيتسجل في شيت التيم ليدرز، كل نوع في تاب لوحده.':'';
+    $('rln').textContent=r==='sales'?'You can request a deferral to another round or a group change. It goes to the system under Deferrals & Withdrawals.':r==='tl'?'All requests are available. They are logged in the Team Leaders sheet, one tab per request type.':'';
     if(r!=='tl'&&!['defer','transfer',''].includes(kind)){kind='';document.querySelectorAll('.seg button[data-k]').forEach(x=>x.classList.remove('on'));['dfr','wdr','trf','rmn','hdn','xdb'].forEach(id=>$(id).classList.add('hide'))}
     try{localStorage.setItem('rr_role',r)}catch(e){}check()}
   document.querySelectorAll('#role button').forEach(b=>b.onclick=()=>setRole(b.dataset.r));
@@ -142,28 +142,28 @@
   }
   function fillTargets(){
     const course=stu&&stu.course;const list=targets.filter(t=>!course||!t.course||t.course===course).filter(t=>!stu||t.round!==stu.round);
-    $('tr').innerHTML='<option value="">— اختار الراوند —</option>'+list.map(t=>`<option>${esc(t.round)}</option>`).join('');fillGroups();
+    $('tr').innerHTML='<option value="">— Choose round —</option>'+list.map(t=>`<option>${esc(t.round)}</option>`).join('');fillGroups();
   }
   function fillGroups(){
     const t=targets.find(x=>x.round===$('tr').value);const g=t?t.groups:[];
-    $('tg').innerHTML='<option value="">لسه مش محدد</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
+    $('tg').innerHTML='<option value="">Not decided yet</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
   }
   function fillSame(){
     const t=stu&&targets.find(x=>x.round===stu.round);const nz=v=>String(v||'').replace(/[·•\-–،,]/g,' ').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();const cur=nz(stu&&stu.group);const g=(t?t.groups:[]).filter(x=>{if(!cur)return true;const b=nz(x.label);return !(cur===b||cur.startsWith(b+' ')||b.startsWith(cur+' '))});
-    $('ng').innerHTML='<option value="">— اختار الجروب —</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
-    $('trn').textContent=!stu?'دوّر على الطالب الأول.':!t?'الراوند دي مقفولة.':!g.length?'مافيش مواعيد تانية في الراوند دي.':'الطالب حالياً في: '+(stu.group||'من غير جروب');
+    $('ng').innerHTML='<option value="">— Choose group —</option>'+g.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('');
+    $('trn').textContent=!stu?'Search for the student first.':!t?'This round is closed.':!g.length?'No other groups in this round.':'Currently in: '+(stu.group||'no group');
   }
   function check(){
     let ok=role&&$('by').value.trim()&&kind&&(role==='tl'||kind==='defer'||kind==='transfer')&&$('rs').value&&(stu||(found===false&&$('mn').value.trim()&&$('ph').value.replace(/\D/g,'').length>=10));
     if(kind==='defer'&&!$('tr').value)ok=false;if(kind==='transfer'&&(!stu||!$('ng').value))ok=false;if(kind==='withdraw'&&(!rmeth||$('rn').value.trim().length<4||!$('rh').value.trim()))ok=false;$('go').disabled=!ok;
   }
   async function find(){
-    const ph=$('ph').value;$('err').textContent='';stu=null;$('res').innerHTML='<div class="note">بيدوّر…</div>';$('manual').classList.add('hide');
+    const ph=$('ph').value;$('err').textContent='';stu=null;$('res').innerHTML='<div class="note">Searching…</div>';$('manual').classList.add('hide');
     const {data,error}=await sb.rpc('rr_lookup',{p_code:code,p_phone:ph});
-    if(error){$('res').innerHTML='';$('err').textContent='حصلت مشكلة، جرّب تاني.';return}
+    if(error){$('res').innerHTML='';$('err').textContent='Something went wrong, try again.';return}
     const rows=data||[];found=rows.length>0;
     if(!rows.length){$('res').innerHTML='';$('manual').classList.remove('hide');fillTargets();check();return}
-    $('res').innerHTML=rows.map((r,i)=>{const s=ST[r.status]||['',r.status];return `<div class="stu" data-i="${i}"><div><b>${esc(r.name||'—')}</b><small>${esc(r.round)}${r.group?' · '+esc(r.group):''}</small></div><span class="tag ${s[0]}">${esc(s[1])}</span></div>`}).join('')+(rows.length>1?'<div class="note">اختار الصف الصح.</div>':'');
+    $('res').innerHTML=rows.map((r,i)=>{const s=ST[r.status]||['',r.status];return `<div class="stu" data-i="${i}"><div><b>${esc(r.name||'—')}</b><small>${esc(r.round)}${r.group?' · '+esc(r.group):''}</small></div><span class="tag ${s[0]}">${esc(s[1])}</span></div>`}).join('')+(rows.length>1?'<div class="note">Pick the right row.</div>':'');
     const pick=i=>{stu=rows[i];[...document.querySelectorAll('.stu')].forEach((e,j)=>e.classList.toggle('on',j===i));fillTargets();fillSame();check()};
     document.querySelectorAll('.stu').forEach(e=>e.onclick=()=>pick(+e.dataset.i));
     const act=rows.findIndex(r=>r.status==='Active'||r.status==='Deferred in');pick(act>=0?act:0);
@@ -186,10 +186,10 @@
     let error=null;
     if(role==='tl'){try{const r=await fetch(GS,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'tlreq',code,p})}).then(r=>r.json());if(!r.ok)error=r.error||'x'}catch(x){error=x}}
     else ({error}=await sb.rpc('rr_submit',{p_code:code,p}));
-    if(error){$('err').textContent='الطلب ماتبعتش، جرّب تاني.';$('go').disabled=false;return}
+    if(error){$('err').textContent='The request was not sent, try again.';$('go').disabled=false;return}
     try{localStorage.setItem('rr_by',p.sent_by)}catch(e){}
-    const KN={defer:'تأجيل',transfer:'تحويل جروب',withdraw:'سحب وريفند',remove:'خروج من غير ريفند',hold:'Hold'};
-    $('sum').innerHTML=`<div class="note" style="margin:0 0 6px">${role==='tl'?'اتسجل في شيت التيم ليدرز · تاب '+KN[kind]:'وصل على السيستم · Deferrals & Withdrawals'}</div><b>${KN[kind]}</b> · ${esc(p.student_name)}<br>${esc(p.from_round||'')}${p.from_group?' · '+esc(p.from_group):''}${kind==='transfer'?'<br>الجروب الجديد: '+esc(p.to_group):''}${kind==='defer'?'<br>إلى: '+esc(p.to_round)+(p.to_group?' · '+esc(p.to_group):' · المعاد لسه مش محدد'):''}${kind==='withdraw'?'<br>الفلوس ترجع على: '+esc(p.refund_method)+' · '+esc(p.refund_number)+' · باسم '+esc(p.refund_name):''}${p.extra_due?'<br>فرق مطلوب: '+esc(p.extra_due)+' جنيه':''}<br>السبب: ${esc(p.reason)}`;
+    const KN={defer:'Deferral',transfer:'Group change',withdraw:'Withdraw & refund',remove:'Leave, no refund',hold:'Hold'};
+    $('sum').innerHTML=`<div class="note" style="margin:0 0 6px">${role==='tl'?'Logged in the Team Leaders sheet · tab '+KN[kind]:'Sent to the system · Deferrals & Withdrawals'}</div><b>${KN[kind]}</b> · ${esc(p.student_name)}<br>${esc(p.from_round||'')}${p.from_group?' · '+esc(p.from_group):''}${kind==='transfer'?'<br>New group: '+esc(p.to_group):''}${kind==='defer'?'<br>To: '+esc(p.to_round)+(p.to_group?' · '+esc(p.to_group):' · group not decided yet'):''}${kind==='withdraw'?'<br>Refund to: '+esc(p.refund_method)+' · '+esc(p.refund_number)+' · name: '+esc(p.refund_name):''}${p.extra_due?'<br>Extra due: '+esc(p.extra_due)+' EGP':''}<br>Reason: ${esc(p.reason)}`;
     $('f').classList.add('hide');$('ok').classList.remove('hide');window.scrollTo(0,0);
   };
   $('again').onclick=()=>{const by=$('by').value;$('f').reset();$('by').value=by;stu=null;kind='';rmeth='';found=null;$('res').innerHTML='';$('manual').classList.add('hide');$('dfr').classList.add('hide');$('wdr').classList.add('hide');$('trf').classList.add('hide');$('rmn').classList.add('hide');$('hdn').classList.add('hide');$('xdb').classList.add('hide');document.querySelectorAll('.seg button').forEach(x=>x.classList.remove('on'));$('ok').classList.add('hide');$('f').classList.remove('hide');setRole(role)};
