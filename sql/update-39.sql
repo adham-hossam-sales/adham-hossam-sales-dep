@@ -1,0 +1,1 @@
+-- update-39 (15/12): refund_pay no longer requires a transfer screenshot (applied in the SQL editor).

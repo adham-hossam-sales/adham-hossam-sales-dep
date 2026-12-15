@@ -1124,7 +1124,7 @@ function rrPayModal(q){S.modal={type:'rrp',id:q.id};
    ${rrInfo(q)}
    <div class="row"><div class="field"><label for="rp-meth">Sent through</label><select class="inp" id="rp-meth">${REFUND_METHODS.map(m=>`<option ${m===q.method?'selected':''}>${m}</option>`).join('')}</select></div>
     <div class="field"><label for="rp-date">Transfer date</label><input type="date" class="inp" id="rp-date" value="${today()}"></div></div>
-   ${proofInput('rr-proof','Transfer screenshot <i>*</i>','Required — image or PDF, up to 10 MB')}
+   ${proofInput('rr-proof','Transfer screenshot','Optional — image or PDF, up to 10 MB. You can attach it later.')}
    <div class="field"><label for="rp-note">Note</label><input class="inp" id="rp-note" placeholder="e.g. transfer reference number"></div>
   </div><div class="mf"><button class="btn pri" data-act="rr-pay-save" data-id="${q.id}">Mark as paid</button><button class="btn" data-act="close">Cancel</button></div>`,true)}
 async function rrReload(){closeModal();if(S.view==='refunds')await loadRefunds();else if(S.view==='reservations')await loadRes();render()}
@@ -1139,7 +1139,7 @@ async function rrAct(act,a,id){
   if(act==='rr-approve'||act==='rr-reject'||act==='rr-defer'){const amt=+$('#rv-amt').value;const note=$('#rv-note').value.trim();
     if(act!=='rr-approve'&&!note){toast('Write a note');return}
     a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_review',{p_id:+id,p_action:act.slice(3),p_amount:act==='rr-approve'?amt:null,p_note:note||null})),act==='rr-approve'?'Approved ✓ Finance will send it':act==='rr-defer'?'Marked as deferred ✓ Move the client in Rounds':'Rejected');a.disabled=false;if(ok)await rrReload();return}
-  if(act==='rr-pay-save'){const el=$('#rr-proof');if(!el||!el.files||!el.files[0]){toast('Attach the transfer screenshot');return}
+  if(act==='rr-pay-save'){
     a.disabled=true;const ok=await guard(async()=>{const path=await uploadProof('rr-proof','refund');await Q(S.sb.rpc('refund_pay',{p_id:+id,p_method:$('#rp-meth').value,p_date:$('#rp-date').value||today(),p_proof:path,p_note:$('#rp-note').value.trim()||null}))},'Refund marked as paid ✓');a.disabled=false;if(ok)await rrReload();return}
   if(act==='rr-cancel'){if(!confirm('Withdraw this refund request?'))return;const ok=await guard(()=>Q(S.sb.rpc('refund_cancel',{p_id:+id})),'Request withdrawn');if(ok)await rrReload();return}
 }
@@ -2032,7 +2032,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=81;
+const APP_VER=82;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
