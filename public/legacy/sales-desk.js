@@ -98,6 +98,8 @@ function normPhone(raw){
   else if(s.startsWith('0')&&s.length===11)s=s.slice(1);
   return /^1[0125]\d{8}$/.test(s)?'+20'+s:null;
 }
+// add-client accepts foreign numbers too, written with the country code (+966…, 00971…)
+function ncPhone(raw){const eg=normPhone(raw);if(eg)return eg;const t=String(raw||'').trim();let s=t.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g,'');if(!(t.startsWith('+')||s.startsWith('00')))return null;s=s.replace(/^00/,'');return /^[1-9]\d{7,14}$/.test(s)&&!s.startsWith('20')?'+'+s:null}
 const normGov=g=>{g=String(g||'').trim();if(!g)return '';if(GOVS.includes(g))return g;if(GOV_AR[g])return GOV_AR[g];return GOVS.find(x=>x.toLowerCase()===g.toLowerCase())||''};
 const waLink=p=>'https://wa.me/'+String(p).replace(/\D/g,'');
 const pill=k=>`<span class="pill ${ST[k]?ST[k].c:''}">${esc(k||'—')}</span>`;
@@ -533,22 +535,24 @@ function newClientModal(){
   </div><div class="mf"><button class="btn ghost" data-act="close">Cancel</button><button class="btn pri" data-act="nc-save">Add client</button></div>`);
   setTimeout(()=>$('#nc-phone')&&$('#nc-phone').focus(),50)}
 let NC_T=null;
-async function ncCheckDup(){const v=$('#nc-phone');const box=$('#nc-dup');if(!v||!box)return null;const ph=normPhone(v.value);if(!ph){box.style.display='none';return null}
+async function ncCheckDup(){const v=$('#nc-phone');const box=$('#nc-dup');if(!v||!box)return null;const ph=ncPhone(v.value);if(!ph){box.style.display='none';return null}
   try{const {data,error}=await S.sb.rpc('lead_phone_owner',{p:ph});if(error)throw error;
-    if(data&&data.length&&!isAdmin()&&data.some(x=>x.status==='Reserved')){box.style.display='';box.innerHTML='⛔ This client already booked with another agent, so you can\'t add them.';data.blocked=true;return data}
+    if(data&&data.length&&!isAdmin()&&data.some(x=>x.status==='Reserved')){const own=data.some(x=>x.status==='Reserved'&&x.agent===S.me.name);box.style.display='';box.innerHTML=own?'⛔ This client already booked with you. Find them in your Reserved list.':'⛔ This client already booked with another agent, so you can\'t add them.';data.blocked=true;return data}
     if(data&&data.length){box.style.display='';box.innerHTML=isMgr()?`⚠ This number is already in the system with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}). Adding it moves it to the agent you pick, as New. It leaves ${esc(data[0].agent)}'s list.`:'⚠ This number is already in the system. Adding it moves it to you, as New.';return data}
     box.style.display='none';return []}catch(e){return null}}
 async function ncSave(){
   const name=$('#nc-name').value.trim()||'Unknown',raw=$('#nc-phone').value,course=$('#nc-course').value,platform=$('#nc-pl').value,city=$('#nc-city').value||null,note=$('#nc-note').value.trim();
-  const phone=normPhone(raw);if(!phone){toast('Enter a valid Egyptian mobile number');$('#nc-phone').focus();return}
+  const phone=ncPhone(raw);if(!phone){toast('Enter a valid mobile number: Egyptian, or with the country code like +966…');$('#nc-phone').focus();return}
   if(!course){toast('Pick the course');$('#nc-course').focus();return}
   if(!platform){toast('Pick the channel');$('#nc-pl').focus();return}
   const agent=isMgr()?$('#nc-ag').value:S.me.id;if(!agent){toast('Pick the agent');$('#nc-ag').focus();return}
   const dup=await ncCheckDup();
-  if(dup&&dup.blocked){toast('This client already booked with another agent, so you can\'t add them');return}
+  if(dup&&dup.blocked){toast(dup.some(x=>x.status==='Reserved'&&x.agent===S.me.name)?'This client already booked with you':'This client already booked with another agent, so you can\'t add them');return}
+  {const who=pname(agent);if(dup&&dup.length&&dup[0].agent===who){toast(agent===S.me.id?'This client is already in your list — search for the number':'This client is already in '+who+'\'s list');return}}
   const ok=await guard(async()=>{
     if(dup&&dup.length){const {data:n,error}=await S.sb.rpc('claim_lead',{p_phone:phone,p_agent:agent,p_name:name,p_course:course,p_platform:platform,p_city:city,p_note:note||null});if(error)throw error;if(n>0)return true}
-    const l=await Q(S.sb.from('leads').insert({name,phone,city,course,platform,status:'New',agent_id:agent,assigned_at:nowISO(),created_by:S.me.id}).select('id').single());
+    const l=await Q(S.sb.from('leads').insert({name,phone,city,course,platform,status:'New',agent_id:agent,assigned_at:nowISO(),created_by:S.me.id}).select('id').maybeSingle());
+    if(!l)throw new Error('This number is already in the system (already with this agent, or booked). Search for it instead.');
     await Q(S.sb.from('lead_events').insert({lead_id:l.id,type:'created',by:S.me.id,comment:note||null,data:{platform,course,agent_id:agent,manual:true}}))},dup&&dup.length?'Client added ✓ (moved from the old agent)':'Client added ✓');
   if(ok){closeModal();loadView()}}
 /* ---- Round change log ---- */
@@ -2032,7 +2036,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=82;
+const APP_VER=83;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
