@@ -160,7 +160,9 @@ function leadText(c) {
 
 // Count rows in column A that start with today's date (dd/MM/yyyy), looking at the last 1500 rows of each tab.
 function sheetCounts(today) {
-  const ss = SpreadsheetApp.openById(SHEET_ID), res = {};
+  const res = {};
+  let ss = null;
+  try { ss = SpreadsheetApp.openById(SHEET_ID); } catch (e) { ss = null; }
   TABS.forEach(([tab]) => {
     try {
       const sh = ss.getSheetByName(tab);
@@ -176,7 +178,7 @@ function sheetCounts(today) {
 function deliver(text) {
   text = text.replace(/Graphics r(\d+)/g, 'Graphic r$1');
   const p = PropertiesService.getScriptProperties();
-  const token = p.getProperty('TG_TOKEN'), chat = p.getProperty('TG_CHAT');
+  const token = (p.getProperty('TG_TOKEN') || '').trim(), chat = p.getProperty('TG_CHAT');
   if (token && chat) {
     const r = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
       method: 'post', contentType: 'application/json', muteHttpExceptions: true,
@@ -187,16 +189,26 @@ function deliver(text) {
   MailApp.sendEmail(Session.getEffectiveUser().getEmail(), "Asser's Report", text);
 }
 
+// Run once by hand to give the script every permission it needs (sheet, Telegram, email). Tick "Select all" on Google's screen.
+function checkSetup() {
+  const name = SpreadsheetApp.openById(SHEET_ID).getName();
+  const quota = MailApp.getRemainingDailyQuota();
+  UrlFetchApp.fetch('https://api.telegram.org', { muteHttpExceptions: true });
+  Logger.log('OK: sheet "' + name + '", email quota ' + quota);
+}
+
 // Run once by hand after you send /start to your bot: saves your chat id and sends a test message.
 function linkTelegram() {
   const p = PropertiesService.getScriptProperties(), token = p.getProperty('TG_TOKEN');
   if (!token) throw new Error('Add TG_TOKEN in Project Settings → Script properties first');
-  const u = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates').getContentText());
+  const resp = UrlFetchApp.fetch('https://api.telegram.org/bot' + token.trim() + '/getUpdates', { muteHttpExceptions: true });
+  const u = JSON.parse(resp.getContentText());
+  if (!u.ok) throw new Error('Telegram refused the token (' + resp.getResponseCode() + ' ' + (u.description || '') + '). Copy the token again from @BotFather into TG_TOKEN.');
   const msgs = (u.result || []).filter(x => x.message && x.message.chat);
   if (!msgs.length) throw new Error('Open your bot in Telegram, press Start (or send /start), then run this again');
   const chat = String(msgs[msgs.length - 1].message.chat.id);
   p.setProperty('TG_CHAT', chat);
-  UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+  UrlFetchApp.fetch('https://api.telegram.org/bot' + token.trim() + '/sendMessage', {
     method: 'post', contentType: 'application/json',
     payload: JSON.stringify({ chat_id: chat, text: 'تمام، تقرير اسر هيوصلك هنا كل يوم الساعة 11:55 بالليل' }),
   });

@@ -42,7 +42,7 @@ begin
   return net.http_post(
     url := u,
     body := jsonb_build_object('action', 'asser_report', 'data', public.asser_report_data((now() at time zone 'Africa/Cairo')::date)),
-    headers := '{"Content-Type":"text/plain"}'::jsonb,
+    headers := '{"Content-Type":"application/json"}'::jsonb, -- pg_net here refuses anything but application/json
     timeout_milliseconds := 60000);
 end $$;
 revoke all on function public.asser_report_post() from public, anon, authenticated;
@@ -65,6 +65,9 @@ revoke all on function public.asser_report_tick() from public, anon, authenticat
 
 select cron.schedule('asser-report', '55 * * * *', 'select public.asser_report_tick()');
 
+-- Test by hand (sends the report for any day): select net.http_post(url := (select value from app_secrets where key='asser_report_url'),
+--   body := jsonb_build_object('action','asser_report','data', public.asser_report_data(date '2026-12-15')),
+--   headers := '{"Content-Type":"application/json"}'::jsonb, timeout_milliseconds := 60000);
 -- After the web app is deployed, save its URL (the /exec link):
 -- insert into app_secrets(key, value) values ('asser_report_url', 'https://script.google.com/macros/s/XXXX/exec')
 --   on conflict (key) do update set value = excluded.value;
