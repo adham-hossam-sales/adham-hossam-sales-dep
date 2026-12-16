@@ -1345,7 +1345,16 @@ function distPlan(n,ids){const p={};if(!ids.length)return p;for(let i=0;i<n;i++)
 /* ================= automatic daily distribution (InstantDM sheet → inbox → agents at a fixed hour) ================= */
 async function loadAuto(){if(!isAdmin()){S.d.auto=null;return}
   const [rules,inbox,runs]=await Promise.all([all(()=>S.sb.from('dist_rules').select('*')),all(()=>S.sb.from('lead_inbox').select('id,course,skipped').is('distributed_at',null)),Q(S.sb.from('dist_runs').select('*').order('at',{ascending:false}).limit(5))]);
-  S.d.auto={rules:Object.fromEntries((rules||[]).map(r=>[r.agent_id,r])),inbox:inbox||[],runs:runs||[]}}
+  const info=await S.sb.rpc('auto_dist_info').then(r=>r.data).catch(()=>null);
+  S.d.auto={rules:Object.fromEntries((rules||[]).map(r=>[r.agent_id,r])),inbox:inbox||[],runs:runs||[],info}}
+// what the last automatic run did, in one line, and whether today's run is missing
+function autoStatus(A){const I=A.info||{};const st=I.stage||{},L=I.last||{},R=I.reply||{},names=I.names||{};const hr=+setting('auto_dist_hour',14);
+  const ago=t=>{const m=Math.round((Date.now()-new Date(t))/60000);return m<1?'just now':m<60?m+' min ago':Math.round(m/60)+' h ago'};
+  if(['started','loaded','running'].includes(st.stage)&&st.t0&&Date.now()-new Date(st.t0)<10*60000)return `<div class="note info">⏳ Distribution running now (started ${ago(st.t0)}). The page updates when you press Refresh.</div>`;
+  let bad='';if(['started','loaded','running'].includes(st.stage)&&st.t0)bad=`The run that started ${fmtWhen(st.t0)} did not finish${R&&R.text&&/ok":false/.test(R.text)?': '+esc(R.text.replace(/.*"error":"?/,'').slice(0,160)):''}.`;
+  const todayRun=A.runs.some(r=>r.at&&dstr(new Date(r.at))===today());const late=setting('auto_dist_on',false)===true&&new Date().getHours()>hr&&!todayRun;
+  const res=L.result||{};const per=Object.entries(res.per_agent||{}).map(([id,n])=>esc(names[id]||pname(id))+' '+n).join(' · ');
+  return `${bad||late?`<div class="note warn">⚠️ ${bad||'No distribution ran today yet.'} Press <b>Read the sheet & distribute now</b>.</div>`:''}${L.at?`<div class="note good">Last automatic run: <b>${fmtWhen(L.at)}</b> · ${res.given??0} given · ${res.waiting??0} waiting${L.skipped?` · skipped ${(L.skipped.repeated||0)+(L.skipped.reserved||0)+(L.skipped.recent||0)}`:''}${per?`<div class="hint" style="margin-top:4px">${per}</div>`:''}</div>`:''}`}
 function autoCard(){const A=S.d.auto;if(!isAdmin()||!A)return '';const on=setting('auto_dist_on',false)===true;const hr=+setting('auto_dist_hour',14);
   const ags=Object.values(S.profiles).filter(p=>p.active&&takesCalls(p)).sort((a,b)=>a.name.localeCompare(b.name));const cs=courseNames();
   const wait={};A.inbox.forEach(x=>wait[x.course]=(wait[x.course]||0)+1);const stuck=A.inbox.filter(x=>x.skipped).length;
@@ -1353,6 +1362,7 @@ function autoCard(){const A=S.d.auto;if(!isAdmin()||!A)return '';const on=settin
   return `<div class="card" style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Automatic distribution · InstantDM sheet</h2>
    <label class="row" style="gap:8px"><input type="checkbox" data-act="auto-on" ${on?'checked':''}> <b>${on?'ON':'OFF'}</b></label></div>
    <div class="hint">New numbers from the InstantDM sheet wait here, then every day at <select class="inp" data-ch="auto-hour" style="width:auto;display:inline-block">${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===hr?'selected':''}>${h12(h)}</option>`).join('')}</select> (Cairo time) they are split between the agents ticked below, by course. Each number goes to whoever got the fewest in that run, then to whoever has the fewest uncalled leads. A daily limit stops an agent once reached.</div>
+   ${autoStatus(A)}
    <div class="note ${A.inbox.length?'info':'good'}"><b class="num">${A.inbox.length}</b> waiting${A.inbox.length?' · '+Object.entries(wait).map(([c,n])=>esc(c)+' '+n).join(' · '):''}${stuck?` · <b>${stuck} with no agent for their course</b>`:''}</div>
    <div class="tbl-wrap"><table><thead><tr><th>Gets numbers</th><th>Agent</th>${cs.map(c=>`<th>${esc(c)}</th>`).join('')}<th>Daily limit</th></tr></thead><tbody>
    ${ags.map(a=>{const r=A.rules[a.id]||{courses:[],active:false,daily_cap:null};return `<tr><td><input type="checkbox" data-act="auto-ag" data-id="${a.id}" ${r.active?'checked':''} aria-label="Gets numbers"></td><td class="ar"><b>${esc(a.name)}</b></td>
@@ -1360,7 +1370,7 @@ function autoCard(){const A=S.d.auto;if(!isAdmin()||!A)return '';const on=settin
      <td><input class="inp num" type="number" min="1" style="width:80px" data-ch="auto-cap" data-id="${a.id}" value="${r.daily_cap??''}" placeholder="No limit"></td></tr>`}).join('')}
    </tbody></table></div>
    <div class="row" style="justify-content:space-between"><span class="hint">${A.runs.length?'Last run: '+A.runs.map(r=>`${new Date(r.at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})} · ${r.given} given${r.auto?'':' (manual)'}`).join(' &nbsp;|&nbsp; '):'No run yet'}</span>
-   <button class="btn" data-act="auto-run" ${A.inbox.length?'':'disabled'}>Distribute the waiting numbers now</button></div></div>`}
+   <div class="row" style="gap:8px"><button class="btn sm" data-act="auto-refresh">Refresh</button><button class="btn" data-act="auto-run" ${A.inbox.length?'':'disabled'} title="Only the numbers already waiting here">Distribute the waiting numbers</button><button class="btn pri" data-act="auto-now" title="Same as the daily automatic run: read the new numbers from the InstantDM sheet, share them out, colour the rows">Read the sheet & distribute now</button></div></div></div>`}
 async function autoSave(id,patch){const cur=S.d.auto.rules[id]||{agent_id:id,courses:[],active:false,daily_cap:null};const row={agent_id:id,courses:cur.courses||[],active:!!cur.active,daily_cap:cur.daily_cap??null,...patch,updated_at:nowISO()};
   if(await guard(()=>Q(S.sb.from('dist_rules').upsert([row])),'Saved ✓'))S.d.auto.rules[id]=row;render()}
 function importView(){
@@ -2048,7 +2058,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=86;
+const APP_VER=87;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2883,6 +2893,8 @@ document.addEventListener('click',async e=>{
   else if(act==='auto-on'){const v=a.checked;if(await guard(()=>Q(S.sb.from('settings').upsert([{key:'auto_dist_on',value:v}])),v?'Automatic distribution is ON ✓':'Automatic distribution is OFF'))S.settings.auto_dist_on=v;render()}
   else if(act==='auto-ag'){await autoSave(id,{active:a.checked})}
   else if(act==='auto-co'){const cur=(S.d.auto.rules[id]||{}).courses||[];const k=a.dataset.k;await autoSave(id,{courses:a.checked?[...new Set([...cur,k])]:cur.filter(c=>c!==k)})}
+  else if(act==='auto-refresh'){await loadAuto();render()}
+  else if(act==='auto-now'){if(!confirm('Read the new numbers from the InstantDM sheet and give them out now, like the daily automatic run?'))return;a.disabled=true;if(await guard(()=>Q(S.sb.rpc('auto_dist_now')),'Started ✓ It takes 1–3 minutes. Press Refresh to see the result.')){await loadAuto();render()}}
   else if(act==='auto-run'){if(!confirm('Give out all the waiting numbers now?'))return;a.disabled=true;const r=await guard(()=>Q(S.sb.rpc('distribute_inbox',{p_force:true})));if(r&&r.given!=null)toast(`Gave out ${r.given} · ${r.waiting} still waiting`);await loadAuto();render()}
   // reservations
   else if(act==='ab-rng'){const k=a.dataset.k,t=today(),d=new Date();S.ab.rk=k;
