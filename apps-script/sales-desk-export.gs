@@ -159,9 +159,10 @@ function reserveToSheet(b) {
   if (/refunded|cancelled/i.test(r.status || '')) throw new Error('This reservation is ' + r.status + ', so it is not added to the sheet');
   if (Date.now() - new Date(r.created_at).getTime() > 7 * 86400000 && a.me.role !== 'admin') throw new Error('Only admins can resend old reservations');
   const course = String(r.course || '');
-  const kind = /pr/i.test(course) ? 'pr' : /graphic/i.test(course) ? 'graphic' : /edit/i.test(course) ? 'editing' : 'marketing';
+  const kind = /edukido|young director|business/i.test(course) ? 'edukido' : /pr/i.test(course) ? 'pr' : /graphic/i.test(course) ? 'graphic' : /edit/i.test(course) ? 'editing' : 'marketing';
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
+    if (kind === 'edukido') return writeEdukido(r, x);
     if (kind === 'marketing') return writeMarketing(r, x);
     return writeTable(kind, r, x);
   } finally { lock.releaseLock(); }
@@ -530,4 +531,31 @@ function autoRun(b) {
     const colored = {}; Object.keys(by).forEach(function (t) { colored[t] = colorLeads({ tab: t, rows: by[t] }).colored; });
     return { ok: true, read: recs.length, bad: bad, added: res.added, skipped: res.skipped, result: res.result, colored: colored };
   } finally { lock.releaseLock(); }
+}
+
+/* ================= Edukido reservations → "Edukido Reservations" sheet, tab Reservations =================
+   # | Reservation date | Child name | Child mobile | Mother name | Mother mobile | Father name | Location | Course | Payment type | Notes */
+const EDUKIDO_SHEET = '1odgOc1zQbGmythdmW39E7DCJZ2FVOE1mDIvW-Qh3gkc';
+function writeEdukido(r, x) {
+  const ss = SpreadsheetApp.openById(EDUKIDO_SHEET); const ws = ss.getSheetByName('Reservations'); if (!ws) throw new Error('No Reservations tab in ' + ss.getName());
+  const ph = digits10(r.phone);
+  const last = Math.max(ws.getLastRow(), 1);
+  const v = last > 1 ? ws.getRange(2, 1, last - 1, 11).getDisplayValues() : [];
+  for (let i = 0; i < v.length; i++) if (ph.length === 10 && digits10(v[i][3]) === ph && norm(v[i][8]) === norm(r.course)) return { ok: true, sheet: ss.getName(), done: [{ tab: 'Reservations', row: i + 2, skipped: 'already there' }] };
+  let row = 2; for (let i = v.length - 1; i >= 0; i--) if (String(v[i][2]).trim() || String(v[i][3]).trim()) { row = i + 3; break; }
+  let num = 0; for (let i = 0; i < v.length; i++) { const n = Number(v[i][0]); if (n > num && (String(v[i][2]).trim() || String(v[i][3]).trim())) num = n; }
+  const lists = ss.getSheetByName('Lists'); const L = lists ? lists.getRange(2, 1, 39, 3).getDisplayValues() : [];
+  const col = function (c) { return L.map(function (q) { return String(q[c]).trim(); }).filter(String); };
+  const pick = function (list, val) { const nv = norm(val); if (!nv) return ''; for (let i = 0; i < list.length; i++) if (norm(list[i]) === nv) return list[i]; for (let i = 0; i < list.length; i++) if (norm(list[i]).indexOf(nv) >= 0 || nv.indexOf(norm(list[i])) >= 0) return list[i]; return ''; };
+  const locRaw = String(x.location || (String(r.notes || '').match(/Location:\s*(.+)/) || [])[1] || (/online/i.test(r.attendance || '') ? 'Online' : '')).trim();
+  const loc = pick(col(0), locRaw);
+  const course = pick(col(1), r.course) || String(r.course || '');
+  const type = /قسط|inst/i.test(r.plan || '') ? (pick(col(2), 'Installments') || 'Installments') : /كاش|cash/i.test(r.plan || '') ? (pick(col(2), 'Cash') || 'Cash') : '';
+  const date = new Date((r.res_date ? String(r.res_date).slice(0, 10) : Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd')) + 'T12:00:00');
+  const phoneTxt = ph.length === 10 ? '0' + ph : String(r.phone || '');
+  const mp = digits10(r.mother_phone || ''); const mpTxt = mp.length === 10 ? '0' + mp : String(r.mother_phone || '');
+  const notes = ['Sales: ' + (x.agent || ''), 'Paid ' + (Number(r.amount) || 0) + (r.price != null ? ' of ' + Number(r.price) : ''), r.method || '', r.code || '', locRaw && !loc ? 'Location: ' + locRaw : '', r.email || ''].filter(function (q) { return String(q).trim() && q !== 'Sales: '; }).join(' · ');
+  if (row > 2) ws.getRange(row - 1, 1, 1, 11).copyTo(ws.getRange(row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  ws.getRange(row, 1, 1, 11).setValues([[num + 1, date, r.client_name || 'Unknown', "'" + phoneTxt, r.mother_name || '', mpTxt ? "'" + mpTxt : '', r.father_name || '', loc, course, type, notes]]);
+  return { ok: true, sheet: ss.getName(), done: [{ tab: 'Reservations', row: row }] };
 }

@@ -168,6 +168,7 @@ const courseNames=()=>{const act=S.courses.filter(c=>c.active);const out=[];act.
 const courseLabel=n=>{const c=S.courses.find(x=>x.name===n);return c&&c.parent?c.parent+' · '+n:n};
 const isCourseParent=n=>S.courses.some(c=>c.active&&c.parent===n);
 // booking needs a real course: a lead on Edukido books Young Director or Business & Finance (first one picked by default)
+const isEdu=n=>{const c=S.courses.find(x=>x.name===n);return !!c&&(c.name==='Edukido'||c.parent==='Edukido')};
 const bookCourse=n=>isCourseParent(n)?(S.courses.find(c=>c.active&&c.parent===n)||{}).name:n;
 const courseOpt=(n,sel)=>`<option value="${esc(n)}" ${sel?'selected':''}>${esc(courseLabel(n))}</option>`;
 const platforms=()=>setting('platforms',['Instagram','Facebook','TikTok']);
@@ -1241,6 +1242,9 @@ async function callModal(id){
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-plan">Plan <i>*</i></label><select class="inp" id="r-plan" data-act-ch="r-plan"><option value="">— Cash or installments —</option><option value="كاش">Cash (كاش)</option><option value="قسط">Installments (قسط)</option></select></div>
      <div class="field"><label for="r-to">Paid to (wallet / InstaPay number)</label><input class="inp" id="r-to" placeholder="01080316147 / ادهم"></div></div>
     <div class="field" style="margin-top:8px"><label for="r-email">Client email</label><input class="inp" id="r-email" type="email" placeholder="name@gmail.com"></div>
+    <div id="r-edu" style="display:${isEdu(bookCourse(l.course))?'':'none'};margin-top:8px"><div class="hint">Edukido: the client name above is the child's name.</div>
+     <div class="row"><div class="field"><label for="r-mn">Mother name</label><input class="inp ar" dir="auto" id="r-mn"></div><div class="field"><label for="r-mp">Mother mobile</label><input class="inp num" id="r-mp" inputmode="tel"></div></div>
+     <div class="row"><div class="field"><label for="r-fn">Father name</label><input class="inp ar" dir="auto" id="r-fn"></div><div class="field"><label for="r-loc">Location</label><input class="inp ar" dir="auto" id="r-loc" placeholder="e.g. Online"></div></div></div>
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-pc">Cash price (EGP) <i>*</i></label><input class="inp num" type="number" min="1" id="r-pc" placeholder="e.g. 11000"></div>
      <div class="field"><label for="r-pi">Installments price (EGP) <i>*</i></label><input class="inp num" type="number" min="1" id="r-pi" placeholder="e.g. 12000"></div></div>
     <div class="hint">Write both prices the client was offered, whatever they chose.</div>
@@ -1276,7 +1280,8 @@ async function saveCall(id){
     const rp=$('#r-plan').value==='قسط'?pi:pc;
     const pfile=$('#r-proof').files&&$('#r-proof').files[0];if(!pfile){toast('Attach the transfer screenshot');$('#r-proof').focus();return}
     if(!(+amt>0)){toast('Enter the amount the client paid');$('#r-amt').focus();return}
-    resv={agreed:rp,price_cash:pc,price_inst:pi,course:$('#r-course').value,group_id:+$('#r-group').value||null,round_name:$('#r-group').value.startsWith('r:')?$('#r-group').value.slice(2):null,attendance:$('#r-att').value,amount:+amt,payment:$('#r-pay').value,method:$('#r-meth').value,plan:$('#r-plan').value||null,paid_to:$('#r-to').value.trim()||null,email:$('#r-email').value.trim()||null};}
+    resv={agreed:rp,price_cash:pc,price_inst:pi,course:$('#r-course').value,group_id:+$('#r-group').value||null,round_name:$('#r-group').value.startsWith('r:')?$('#r-group').value.slice(2):null,attendance:$('#r-att').value,amount:+amt,payment:$('#r-pay').value,method:$('#r-meth').value,plan:$('#r-plan').value||null,paid_to:$('#r-to').value.trim()||null,email:$('#r-email').value.trim()||null};
+    if(isEdu(resv.course)){resv.mother_name=$('#r-mn').value.trim()||null;resv.mother_phone=$('#r-mp').value.trim()||null;resv.father_name=$('#r-fn').value.trim()||null;resv.notes=$('#r-loc').value.trim()?'Location: '+$('#r-loc').value.trim():null}}
   const name=$('#c-name').value.trim()||l.name||'Unknown',city=$('#c-city').value||l.city||null;
   if(resv&&(!name||/^unknown$/i.test(name))){toast('Write the client\'s full name — it goes to the round Google Sheet');$('#c-name').focus();return}
   if(resv&&name.trim().split(/\s+/).filter(w=>w.replace(/[^\p{L}]/gu,'').length>=2).length<2){toast('Write the client\'s name in two parts at least (first name and father\'s name)');$('#c-name').focus();return}
@@ -1303,7 +1308,7 @@ async function saveCall(id){
     if(resv){const code='RES-'+today().replace(/-/g,'')+'-'+String(Math.floor(Math.random()*90000)+10000);
       const pf=priceFor(resv.course,resv.plan);const {amount:paid,agreed,...rest}=resv;const price=agreed||pf.price;rest.offer_id=pf.offer?pf.offer.id:null;
       const rr=await Q(S.sb.from('reservations').insert({...rest,price,code,lead_id:id,client_name:name,phone:l.phone,agent_id:l.agent_id||S.me.id,created_by:S.me.id}).select('id').single());
-      {const g=resv.group_id?S.groups.find(x=>x.id===resv.group_id):null;setTimeout(()=>pushResToSheet(rr.id,{round:g?g.name:(resv.round_name||''),location:g?[g.location,g.schedule].filter(Boolean).join(' '):'',agent:pname(l.agent_id||S.me.id),offer:pf.offer?(pf.offer.title||''):''}),300)}
+      {const g=resv.group_id?S.groups.find(x=>x.id===resv.group_id):null;setTimeout(()=>pushResToSheet(rr.id,{round:g?g.name:(resv.round_name||''),location:g?[g.location,g.schedule].filter(Boolean).join(' '):(isEdu(resv.course)?($('#r-loc')?$('#r-loc').value.trim():''):''),agent:pname(l.agent_id||S.me.id),offer:pf.offer?(pf.offer.title||''):''}),300)}
       if(paid>0)await Q(S.sb.from('reservation_payments').insert({reservation_id:rr.id,kind:'payment',amount:paid,method:resv.method,note:resv.payment,proof_path:proof,by:S.me.id}));
       await addEvent(id,'reserved',{data:{...resv,code}});if(resv.group_id)await addEvent(id,'group_joined',{data:{group_id:resv.group_id}});}
     for(const {r,g} of pg){await Q(S.sb.rpc('set_res_group',{p_res:r.id,p_group:g}));const gr=S.groups.find(x=>x.id===g);
@@ -2043,7 +2048,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=85;
+const APP_VER=86;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2796,7 +2801,7 @@ document.addEventListener('change',async e=>{
   if(el.dataset.actCh==='r-group'){const m=el.selectedOptions[0]&&el.selectedOptions[0].dataset.mode;if(m)$('#r-att').value=m;return}
   if(el.dataset.actCh==='rr-kind'){await rrKindChange(el.value);return}
   if(el.dataset.actCh==='py-reason'){const b=resBalance(S.modal.res);if(el.value==='overpaid'){$('#py-amt').value=b.over||'';$('#py-close').checked=false}else if(el.value==='cancelled'){$('#py-amt').value=b.paid||'';$('#py-close').checked=true}return}
-  if(el.dataset.actCh==='r-course'){$('#r-round').innerHTML=roundOptions(el.value);$('#r-group').innerHTML=timeOptions('','');updResPrice();return}
+  if(el.dataset.actCh==='r-course'){if($('#r-edu'))$('#r-edu').style.display=isEdu(el.value)?'':'none';$('#r-round').innerHTML=roundOptions(el.value);$('#r-group').innerHTML=timeOptions('','');updResPrice();return}
   if(el.dataset.actCh==='pg-round'){const r=(S.modal.pend||[]).find(x=>String(x.id)===el.dataset.rid);if(r)$('#pg-group-'+r.id).innerHTML=timeOptions(r.course,el.value);return}
   if(el.dataset.actCh==='r-round'){$('#r-group').innerHTML=timeOptions($('#r-course').value,el.value);return}
   if(el.dataset.actCh==='r-plan'){updResPrice();return}
