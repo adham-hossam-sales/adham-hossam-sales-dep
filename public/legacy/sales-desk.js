@@ -163,7 +163,13 @@ const DEFAULT_LOGO='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAA
 const logoSrc=()=>brand().logo||DEFAULT_LOGO;
 function applyBrand(){const b=brand();document.title=b.name;const f=$('#fav');if(f&&b.logo)f.href=b.logo}
 const brandHead=(big)=>{const b=brand();return `<div class="auth-logo"><img src="${esc(logoSrc())}" alt=""><div><h1>${esc(b.name)}</h1><div class="hint">${esc(b.sub)}</div></div></div>`};
-const courseNames=()=>S.courses.filter(c=>c.active).map(c=>c.name);
+// a course can sit under another one (Edukido ▸ Young Director, Business & Finance): children come right after their parent
+const courseNames=()=>{const act=S.courses.filter(c=>c.active);const out=[];act.filter(c=>!c.parent).forEach(c=>{out.push(c.name);act.filter(k=>k.parent===c.name).forEach(k=>out.push(k.name))});act.filter(c=>c.parent&&!act.some(x=>x.name===c.parent)).forEach(c=>out.push(c.name));return out};
+const courseLabel=n=>{const c=S.courses.find(x=>x.name===n);return c&&c.parent?c.parent+' · '+n:n};
+const isCourseParent=n=>S.courses.some(c=>c.active&&c.parent===n);
+// booking needs a real course: a lead on Edukido books Young Director or Business & Finance (first one picked by default)
+const bookCourse=n=>isCourseParent(n)?(S.courses.find(c=>c.active&&c.parent===n)||{}).name:n;
+const courseOpt=(n,sel)=>`<option value="${esc(n)}" ${sel?'selected':''}>${esc(courseLabel(n))}</option>`;
 const platforms=()=>setting('platforms',['Instagram','Facebook','TikTok']);
 const checklist=()=>setting('checklist',[]);
 const weeklyOff=()=>setting('weekly_off',[]);
@@ -527,7 +533,7 @@ function newClientModal(){
    <div class="row"><div class="field"><label for="nc-name">Name</label><input class="inp" id="nc-name" dir="auto" placeholder="Client name"></div>
     <div class="field"><label for="nc-phone">Mobile <i>*</i></label><input class="inp" id="nc-phone" inputmode="tel" dir="ltr" placeholder="01xxxxxxxxx" data-act-in="nc-phone"></div></div>
    <div id="nc-dup" class="note" style="display:none"></div>
-   <div class="row"><div class="field"><label for="nc-course">Course <i>*</i></label><select class="inp" id="nc-course"><option value="">— Select —</option>${courseNames().map(c=>`<option>${esc(c)}</option>`).join('')}</select></div>
+   <div class="row"><div class="field"><label for="nc-course">Course <i>*</i></label><select class="inp" id="nc-course"><option value="">— Select —</option>${courseNames().map(c=>courseOpt(c)).join('')}</select></div>
     <div class="field"><label for="nc-pl">Channel <i>*</i></label><select class="inp" id="nc-pl"><option value="">— Select —</option>${[...platforms(),'WhatsApp','Phone call','Walk-in','Referral'].filter((v,i,a)=>a.indexOf(v)===i).map(c=>`<option>${esc(c)}</option>`).join('')}</select></div></div>
    <div class="row"><div class="field"><label for="nc-city">Governorate</label><select class="inp" id="nc-city"><option value="">—</option>${GOVS.map(g=>`<option>${esc(g)}</option>`).join('')}</select></div>
     ${mgr?`<div class="field"><label for="nc-ag">Agent <i>*</i></label><select class="inp ar" id="nc-ag"><option value="">— Pick an agent —</option>${meOpt?`<option value="${S.me.id}">Me (${esc(S.me.name)})</option>`:''}${ags.filter(a=>a.id!==S.me.id).map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>`:`<div class="field"><label>Agent</label><div class="inp" style="background:var(--bg)">${esc(S.me.name)}</div></div>`}</div>
@@ -685,7 +691,7 @@ function leadsView(){
   <div class="tabs">${tabs.map(([k,t])=>`<button data-act="tab" data-k="${k}" class="${f.tab===k?'on':''}">${t}${tc(k)}</button>`).join('')}</div>
   <div class="row"><input class="inp" id="f-q" data-in="q" placeholder="Search by name or number…" value="${esc(f.q)}" style="flex:2;min-width:180px">
    <select class="inp" data-ch="f.status" id="f-st"><option value="">All statuses</option>${STATUSES.map(s=>`<option ${f.status===s.k?'selected':''}>${s.k}</option>`).join('')}</select>
-   <select class="inp" data-ch="f.course" id="f-co"><option value="">All courses</option>${courseNames().map(x=>`<option ${f.course===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
+   <select class="inp" data-ch="f.course" id="f-co"><option value="">All courses</option>${courseNames().map(x=>courseOpt(x,f.course===x)).join('')}</select>
    <select class="inp" data-ch="f.platform" id="f-pl"><option value="">All channels</option>${platforms().map(x=>`<option ${f.platform===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
    ${mgr?`<select class="inp ar" data-ch="f.agent" id="f-ag"><option value="">All agents</option>${isAdmin()?`<option value="none" ${f.agent==='none'?'selected':''}>Unassigned</option>`:''}${filterAgents().map(a=>`<option value="${a.id}" ${f.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}</div>
   ${mgr&&S.sel.size?`<div class="note info row">${plural(S.sel.size,'lead')} selected · Move to <select class="inp ar" id="bulk-to"><option value="">— Pick an agent —</option>${myAgents().map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select><button class="btn sm pri" data-act="bulk-move">Move</button><button class="btn sm" data-act="sel-clear">Clear</button></div>`:''}
@@ -1225,8 +1231,8 @@ async function callModal(id){
      <div class="fuq">${[['h1','In 1 hour'],['h2','In 2 hours'],['ev','Today 7 PM'],['tm','Tomorrow 12 PM'],['x','Clear']].map(([k,v])=>`<button type="button" class="btn sm" data-act="fu-quick" data-k="${k}">${v}</button>`).join('')}</div>
      <div class="hint" id="c-fu-h">${fuDone?'<b>Optional.</b> This client already had a follow-up, so after this update it leaves Follow-up. Pick a day only if you want to call again.':'Pick a time and it pops up as a reminder when it comes. Same day is fine.'}</div></div></div>
    <div id="res-box" class="card" style="background:var(--bg);display:none"><h3 style="margin-bottom:10px">Reservation details</h3>
-    <div class="row"><div class="field"><label for="r-course">Course</label><select class="inp" id="r-course" data-act-ch="r-course">${courseNames().map(c=>`<option ${c===l.course?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
-     <div class="field"><label for="r-round">Round <i>*</i></label><select class="inp" id="r-round" data-act-ch="r-round">${roundOptions(courseNames().includes(l.course)?l.course:courseNames()[0])}</select>${isAdmin()?'<a href="#config" class="hint" data-act="close">+ Add a round in Settings</a>':''}</div></div>
+    <div class="row"><div class="field"><label for="r-course">Course</label><select class="inp" id="r-course" data-act-ch="r-course">${courseNames().filter(c=>!isCourseParent(c)).map(c=>courseOpt(c,c===bookCourse(l.course))).join('')}</select></div>
+     <div class="field"><label for="r-round">Round <i>*</i></label><select class="inp" id="r-round" data-act-ch="r-round">${roundOptions(courseNames().includes(bookCourse(l.course))?bookCourse(l.course):courseNames()[0])}</select>${isAdmin()?'<a href="#config" class="hint" data-act="close">+ Add a round in Settings</a>':''}</div></div>
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-group">Days & time <i>*</i></label><select class="inp" id="r-group" data-act-ch="r-group">${timeOptions('','')}</select></div></div>
     <div class="row" style="margin-top:8px"><div class="field"><label for="r-att">Attendance</label><select class="inp" id="r-att"><option>Offline</option><option>Online</option></select></div>
      <div class="field"><label for="r-amt">Amount paid (EGP) <i>*</i></label><input class="inp num" type="number" min="0" id="r-amt" placeholder="${course&&course.price?course.price:''}"></div></div>
@@ -1239,7 +1245,7 @@ async function callModal(id){
      <div class="field"><label for="r-pi">Installments price (EGP) <i>*</i></label><input class="inp num" type="number" min="1" id="r-pi" placeholder="e.g. 12000"></div></div>
     <div class="hint">Write both prices the client was offered, whatever they chose.</div>
     <div style="margin-top:8px">${proofInput('r-proof','Transfer screenshot <i>*</i>','Required. Screenshot of the transfer, image or PDF, up to 10 MB')}</div>
-    <div class="hint" id="r-price-h" style="margin-top:6px">${priceHint(l.course||courseNames()[0],'')}</div></div>
+    <div class="hint" id="r-price-h" style="margin-top:6px">${priceHint(bookCourse(l.course)||courseNames()[0],'')}</div></div>
    ${mgr?`<div class="field"><label for="c-mv">Reassign to another agent</label><select class="inp ar" id="c-mv"><option value="">— Keep with ${esc(pname(l.agent_id))} —</option>${myAgents().filter(a=>a.id!==l.agent_id).map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>`:''}
    <details><summary style="cursor:pointer;font-weight:600">History (${F.events.length})</summary><div class="timeline" style="margin-top:8px;max-height:260px;overflow:auto">${F.events.slice().reverse().map(eventLine).join('')}</div></details>
   </div><div class="mf"><button class="btn pri" data-act="save-call" data-id="${l.id}">Save</button><button class="btn" data-act="close">Cancel</button></div>`);
@@ -1368,7 +1374,7 @@ function importView(){
    <div class="hint">Numbers are cleaned automatically: Arabic or English digits, with or without the leading 0, or with the 20 code. A governorate column is picked up too.</div></div>
   <div class="card" style="display:flex;flex-direction:column;gap:12px"><h2>2. Channel, course and distribution</h2>
    <div class="row"><div class="field"><label for="imp-pl">Channel <i>*</i></label><select class="inp" id="imp-pl" data-ch="imp.platform"><option value="">— Select —</option>${platforms().map(p=>`<option ${s.platform===p?'selected':''}>${esc(p)}</option>`).join('')}</select></div>
-    <div class="field"><label for="imp-co">Course <i>*</i></label><select class="inp" id="imp-co" data-ch="imp.course"><option value="">— Select —</option>${courseNames().map(p=>`<option ${s.course===p?'selected':''}>${esc(p)}</option>`).join('')}</select></div></div>
+    <div class="field"><label for="imp-co">Course <i>*</i></label><select class="inp" id="imp-co" data-ch="imp.course"><option value="">— Select —</option>${courseNames().map(p=>courseOpt(p,s.course===p)).join('')}</select></div></div>
    <div class="tabs"><button data-act="imp-mode" data-k="equal" class="${s.mode==='equal'?'on':''}">Split equally</button><button data-act="imp-mode" data-k="one" class="${s.mode==='one'?'on':''}">One agent</button></div>
    ${s.mode==='one'?`<select class="inp ar" id="imp-ag" data-ch="imp.agent">${isAdmin()?'<option value="">— Leave unassigned for now —</option>':'<option value="">— Pick an agent —</option>'}${ag.map(a=>`<option value="${a.id}" ${s.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:
     `<div class="row" style="justify-content:space-between"><span class="hint">Who gets this batch (${targets.length})</span><span><button class="btn sm ghost" data-act="imp-all">All</button><button class="btn sm ghost" data-act="imp-none">None</button></span></div>
@@ -1633,7 +1639,7 @@ async function internForm(i){
   let res=[];if(!i.id){try{res=await Q(S.sb.from('leads').select('id,name,phone,course').eq('status','Reserved').order('last_call_at',{ascending:false}).limit(300))}catch(_){}}
   return `<div class="row"><div class="field"><label for="i-name">Name <i>*</i></label><input class="inp ar" id="i-name" value="${esc(i.name||'')}" autofocus></div><div class="field"><label for="i-phone">Mobile</label><input class="inp" id="i-phone" value="${esc(i.phone||'')}"></div></div>
    ${res.length?`<div class="field"><label for="i-lead">…or pick from clients who reserved</label><select class="inp ar" id="i-lead" data-act-ch="i-lead"><option value="">—</option>${res.map(l=>`<option value="${l.id}" data-n="${esc(l.name)}" data-p="${esc(l.phone)}" data-c="${esc(l.course||'')}">${esc(l.name)} · ${esc(l.phone)} · ${esc(l.course||'')}</option>`).join('')}</select></div>`:''}
-   <div class="row"><div class="field"><label for="i-course">Course taken</label><select class="inp" id="i-course"><option value="">—</option>${courseNames().map(x=>`<option ${i.course===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div><div class="field"><label for="i-round">Round</label><input class="inp" id="i-round" value="${esc(i.round||'')}" placeholder="Round 41"></div></div>
+   <div class="row"><div class="field"><label for="i-course">Course taken</label><select class="inp" id="i-course"><option value="">—</option>${courseNames().map(x=>courseOpt(x,i.course===x)).join('')}</select></div><div class="field"><label for="i-round">Round</label><input class="inp" id="i-round" value="${esc(i.round||'')}" placeholder="Round 41"></div></div>
    <div class="field"><label for="i-pf">Canva portfolio link</label><input class="inp" id="i-pf" value="${esc(i.portfolio||'')}" placeholder="https://www.canva.com/design/..."></div>
    <div class="field"><label for="i-notes">General notes</label><textarea class="inp ar" dir="auto" id="i-notes" rows="2">${esc(i.notes||'')}</textarea></div>`;
 }
@@ -1801,7 +1807,7 @@ function roundModal(id){
   openModal(`${mhead(id?'Round settings':'New round')}<div class="mb">
    <div class="row"><div class="field"><label for="ro-name">Name <i>*</i></label><input class="inp" id="ro-name" value="${esc(r.name||'')}" placeholder="Round 43" autofocus></div>
     <div class="field"><label for="ro-region">Region</label><select class="inp" id="ro-region">${REGIONS.map(g=>`<option ${r.region===g?'selected':''}>${g}</option>`).join('')}</select></div></div>
-   <div class="row"><div class="field"><label for="ro-course">Course</label><select class="inp" id="ro-course"><option value="">—</option>${courseNames().map(c=>`<option ${r.course===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+   <div class="row"><div class="field"><label for="ro-course">Course</label><select class="inp" id="ro-course"><option value="">—</option>${courseNames().map(c=>courseOpt(c,r.course===c)).join('')}</select></div>
     <div class="field"><label for="ro-status">Status</label><select class="inp" id="ro-status">${['Open','Closed'].map(s=>`<option ${r.status===s?'selected':''}>${s}</option>`).join('')}</select></div></div>
    <div class="field"><label for="ro-notes">Notes</label><input class="inp ar" dir="auto" id="ro-notes" value="${esc(r.notes||'')}"></div>
    <div class="hint">A group in Settings whose name is exactly the same as this round (for example "Round 43") sends its reservations here.</div>
@@ -2037,7 +2043,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=84;
+const APP_VER=85;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2726,8 +2732,8 @@ function settingsView(){
     <div class="field" style="max-width:260px"><label for="rf-pct">Refunded after the round starts (% of what they paid)</label><input type="number" min="0" max="100" class="inp num" id="rf-pct" data-in="sv" value="${esc((S.settings.refund_rules||{}).pct_after_start??100)}"></div></div>
    <div class="sv-row"><button class="btn pri" data-act="sv" data-k="refund_rules">Save refund rules</button><span class="pill amber sv-flag">Not saved yet</span></div></div>
   <div class="card" style="padding:0"><div style="padding:16px 16px 8px" class="row"><h2>Courses & prices</h2><div class="sp"></div><button class="btn sm" data-act="course-new">+ Add course</button></div>
-   <div style="overflow-x:auto"><table><thead><tr><th>Course</th><th>Cash price</th><th>Installments price</th><th>Price today</th><th>Active</th><th></th></tr></thead><tbody>
-   ${S.courses.map(c=>`<tr data-sv><td><input class="inp" id="co-n-${c.id}" value="${esc(c.name)}"></td><td><input class="inp num" type="number" min="0" id="co-p-${c.id}" value="${esc(c.cash_price??c.price??'')}" style="width:110px" aria-label="Cash price"></td><td><input class="inp num" type="number" min="0" id="co-i-${c.id}" value="${esc(c.inst_price??'')}" style="width:110px" aria-label="Installments price"></td><td style="font-size:12px">${offerFor(c.name)?`<span class="pill green">Offer</span> ${esc(offerFor(c.name).title||'')}`:'<span class="hint">Normal price</span>'}</td><td><input type="checkbox" id="co-a-${c.id}" ${c.active?'checked':''} aria-label="Active"></td><td><button class="btn sm pri" data-act="course-save" data-id="${c.id}">Save</button> <span class="pill amber sv-flag">Not saved</span></td></tr>`).join('')}
+   <div style="overflow-x:auto"><table><thead><tr><th>Course</th><th>Under</th><th>Cash price</th><th>Installments price</th><th>Price today</th><th>Active</th><th></th></tr></thead><tbody>
+   ${S.courses.map(c=>`<tr data-sv><td><input class="inp" id="co-n-${c.id}" value="${esc(c.name)}"></td><td><select class="inp" id="co-par-${c.id}" aria-label="Under"><option value="">—</option>${S.courses.filter(x=>x.id!==c.id&&!x.parent).map(x=>`<option value="${esc(x.name)}" ${c.parent===x.name?'selected':''}>${esc(x.name)}</option>`).join('')}</select></td><td><input class="inp num" type="number" min="0" id="co-p-${c.id}" value="${esc(c.cash_price??c.price??'')}" style="width:110px" aria-label="Cash price"></td><td><input class="inp num" type="number" min="0" id="co-i-${c.id}" value="${esc(c.inst_price??'')}" style="width:110px" aria-label="Installments price"></td><td style="font-size:12px">${offerFor(c.name)?`<span class="pill green">Offer</span> ${esc(offerFor(c.name).title||'')}`:'<span class="hint">Normal price</span>'}</td><td><input type="checkbox" id="co-a-${c.id}" ${c.active?'checked':''} aria-label="Active"></td><td><button class="btn sm pri" data-act="course-save" data-id="${c.id}">Save</button> <span class="pill amber sv-flag">Not saved</span></td></tr>`).join('')}
    </tbody></table></div></div>
 ${offersView()}
 ${groupsView()}
@@ -2967,7 +2973,7 @@ document.addEventListener('click',async e=>{
   else if(act==='bk-now'){if(await guard(()=>S.sb.rpc('take_backup').then(r=>{if(r.error)throw r.error}),'Backup saved ✓')){await loadBackups();render()}}
   else if(act==='nc-save')ncSave();
   else if(act==='course-new'){if(await guard(()=>Q(S.sb.from('courses').insert({name:'New course '+(S.courses.length+1)})),'Course added — rename it and save')){await loadRef();render()}}
-  else if(act==='course-save'){const cp=$('#co-p-'+id).value===''?null:+$('#co-p-'+id).value;const v={name:$('#co-n-'+id).value.trim(),price:cp,cash_price:cp,inst_price:$('#co-i-'+id).value===''?null:+$('#co-i-'+id).value,active:$('#co-a-'+id).checked};if(!v.name)return;if(await guard(()=>Q(S.sb.from('courses').update(v).eq('id',id)),'Saved ✓')){await loadRef();clearDirty(a)}}
+  else if(act==='course-save'){const cp=$('#co-p-'+id).value===''?null:+$('#co-p-'+id).value;const v={name:$('#co-n-'+id).value.trim(),parent:$('#co-par-'+id)?($('#co-par-'+id).value||null):undefined,price:cp,cash_price:cp,inst_price:$('#co-i-'+id).value===''?null:+$('#co-i-'+id).value,active:$('#co-a-'+id).checked};if(!v.name)return;if(await guard(()=>Q(S.sb.from('courses').update(v).eq('id',id)),'Saved ✓')){await loadRef();clearDirty(a)}}
   else if(act==='group-new'){if(!S.courses.length){toast('Add a course first');return}if(await guard(()=>Q(S.sb.from('groups').insert({course:S.courses[0].name,name:'Round '})),'Group added — fill it in and save')){await loadRef();render()}}
   else if(act==='group-save'){const v={course:$('#gr-c-'+id).value,name:$('#gr-n-'+id).value.trim(),location:$('#gr-l-'+id).value.trim()||null,start_date:$('#gr-s-'+id).value||null,capacity:$('#gr-k-'+id).value===''?null:+$('#gr-k-'+id).value,active:$('#gr-a-'+id).checked};if(!v.name)return;if(await guard(()=>Q(S.sb.from('groups').update(v).eq('id',id)),'Saved ✓')){await loadRef();render()}}
   else if(act==='br-default'){S.brandLogo='';$('#br-prev').src=DEFAULT_LOGO}
