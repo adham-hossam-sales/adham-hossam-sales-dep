@@ -15,6 +15,7 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents);
     if (body.action === 'reserve') return out(reserveToSheet(body));
     if (body.action === 'mark') return out(markRed(body));
+    if (body.action === 'auto') return out(autoRun(body));
     if (body.action === 'scan') { checkAdmin(body.access_token); return out(scanLeads(body)); }
     if (body.action === 'color') { checkAdmin(body.access_token); return out(colorLeads(body)); }
     if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
@@ -335,7 +336,7 @@ function scanLeads(b) {
     const vals = ws.getRange(1, 1, last, 5).getDisplayValues();
     const bgs = ws.getRange(1, 1, last, 4).getBackgrounds();
     let lastColored = 0;
-    for (let i = last - 1; i >= 0; i--) { if (bgs[i].some(isFilled) && vals[i].some(function (x) { return String(x).trim(); })) { lastColored = i + 1; break; } }
+    for (let i = last - 1; i >= 0; i--) { const pd = String((dm ? vals[i][3] : vals[i][1]) || '').replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).replace(/\D/g, ''); if (bgs[i].some(isFilled) && pd.length >= 9) { lastColored = i + 1; break; } }
     const rows = []; let heading = '';
     for (let i = 0; i < last; i++) {
       const v = vals[i]; const ph = dm ? v[3] : v[1]; const digits = String(ph || '').replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).replace(/\D/g, '');
@@ -474,5 +475,59 @@ function tlRequest(b) {
     const row = head.map(function (h) { const x = v[String(h).trim()]; return x == null ? '' : String(x); });
     ws.appendRow(row);
     return { ok: true, tab: tab, row: ws.getLastRow() };
+  } finally { lock.releaseLock(); }
+}
+
+
+/* ================= automatic distribution (every day at the hour set in the Sales Desk, default 2 PM) =================
+   The Sales Desk database calls this with its own key; nothing here stores the key. Same steps as by hand:
+   read the new numbers (Digital Marketing from where we stopped, the other tabs = rows not coloured yet),
+   send them to the Sales Desk, which skips repeated / booked / recently called numbers and shares the rest by the
+   distribution rules (daily cap, courses, nobody who is off today), then colour the rows that went out.
+   Edukido is not included: it goes to Zeina on the old CRM by hand. */
+const AUTO_TABS = [['Graphic & Editing', 'Graphic Empire'], ['PR & Events', 'PR Course'], ['مش محدد الكورس', 'Marketing Course'],
+  ['جرافيك/ايديتنج', 'Graphic Empire'], ['DM missed', 'Marketing Course'], ['Pr missed', 'PR Course']];
+function sbRpc(fn, args) {
+  const r = UrlFetchApp.fetch(SB_URL + '/rest/v1/rpc/' + fn, { method: 'post', contentType: 'application/json',
+    headers: { apikey: SB_ANON, Authorization: 'Bearer ' + SB_ANON }, payload: JSON.stringify(args), muteHttpExceptions: true });
+  if (r.getResponseCode() >= 300) throw new Error(fn + ': ' + r.getContentText().slice(0, 300));
+  return JSON.parse(r.getContentText() || 'null');
+}
+function autoPhone(raw) {
+  const t = String(raw || '').trim(); let d = t.replace(/[٠-٩]/g, function (x) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(x); }).replace(/\D/g, '');
+  if (!d) return null;
+  if (/^01\d{9}$/.test(d)) return '+2' + d;
+  if (/^1\d{9}$/.test(d)) return '+20' + d;
+  if (/^201\d{9}$/.test(d)) return '+' + d;
+  if (t.charAt(0) === '+' || d.indexOf('00') === 0 || /^(966|971|965|974|973|968|249|970|962|961|212|218|216|213|44|1)\d{6,}$/.test(d)) { d = d.replace(/^00/, ''); return d.length >= 8 && d.length <= 15 ? '+' + d : null; }
+  return null;
+}
+function autoCourse(c, def) { return /PR/i.test(c) ? 'PR Course' : /Graphic|Edit/i.test(c) ? 'Graphic Empire' : c ? 'Marketing Course' : def; }
+function autoRun(b) {
+  const key = String(b.key || '');
+  const prog = sbRpc('auto_dist_progress', { p_key: key });     // null when the key is wrong
+  if (!prog) throw new Error('bad key');
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.openById(INSTANTDM); const recs = []; const bad = [];
+    // Digital Marketing: every row after the one we stopped at
+    const dmws = ss.getSheetByName('Digital Marketing'); const dmLast = dmws.getLastRow(); const from = Number(prog['Digital Marketing'] || 0) + 1;
+    if (dmLast >= from) {
+      const v = dmws.getRange(from, 1, dmLast - from + 1, 9).getDisplayValues();
+      v.forEach(function (r, i) { const n = from + i; if (!String(r[3]).trim()) return; const ph = autoPhone(r[3]); if (!ph) { bad.push('Digital Marketing ' + n + ': ' + r[3]); return; }
+        recs.push({ tab: 'Digital Marketing', row_no: n, name: '', phone: ph, raw: String(r[3]), course: 'Marketing Course', platform: r[8] || 'Instagram', note: /واتساب/.test(r[7]) ? 'واتساب بس 💬' : '', sheet_date: String(r[0]).slice(0, 10) }); });
+    }
+    // the other tabs: rows with a number that are not coloured yet
+    const sc = scanLeads({ tabs: AUTO_TABS.map(function (x) { return x[0]; }) }).tabs;
+    AUTO_TABS.forEach(function (x) { const t = sc[x[0]]; if (!t || !t.rows) return;
+      t.rows.forEach(function (r) { const raw = String(r[3]).split(/[\/,&]| او /)[0]; const ph = autoPhone(raw); if (!ph) { bad.push(x[0] + ' ' + r[0] + ': ' + r[3]); return; }
+        recs.push({ tab: x[0], row_no: r[0], name: r[2] || '', phone: ph, raw: String(r[3]), course: t.layout === 'manual' ? x[1] : autoCourse(r[4], x[1]), platform: '', note: String(r[3]) !== raw ? String(r[3]) : '', sheet_date: r[1] || '' }); });
+    });
+    const progress = {}; if (dmLast >= from) progress['Digital Marketing'] = dmLast;
+    const res = sbRpc('auto_dist_run', { p_key: key, p_rows: recs, p_progress: progress });
+    // colour every row that went out (given or skipped); rows still waiting stay white for the next run
+    const by = {}; (res.rows || []).forEach(function (r) { (by[r.tab] = by[r.tab] || []).push(r.row_no); });
+    const colored = {}; Object.keys(by).forEach(function (t) { colored[t] = colorLeads({ tab: t, rows: by[t] }).colored; });
+    return { ok: true, read: recs.length, bad: bad, added: res.added, skipped: res.skipped, result: res.result, colored: colored };
   } finally { lock.releaseLock(); }
 }

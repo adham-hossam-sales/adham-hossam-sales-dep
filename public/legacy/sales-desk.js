@@ -1515,9 +1515,9 @@ function reportsView(){
   const me=S.me;const R=S.d.reports;const list=checklist();
   const addBtn=`<button class="btn pri" data-act="rep-add">+ Add report</button>`;
   if(me.role==='agent'){
-    const mine=R?R.mine:null;const sentToday=mine&&mine.some(r=>r.report_date===today());
+    const mine=R?R.mine:null;const sentToday=mine&&mine.some(r=>r.report_date===repDay());
     return `<div class="head"><div><h1>Daily Reports</h1><div class="sub">Add your report at the end of each day. It goes straight to your manager.</div></div><div class="sp"></div>${addBtn}</div>
-    ${mine&&!sentToday?`<div class="note">You haven't added today's report yet.</div>`:''}
+    ${mine&&!sentToday?`<div class="note">You haven't added today's report yet. Send it between ${fmtTime(repWin(repDay()).open)} and ${fmtTime(repWin(repDay()).close)}.</div>`:''}
     ${repTable(mine,false)}`;
   }
   const head=`<div class="head"><div><h1>Daily Reports</h1><div class="sub">Every agent's daily report, as soon as they save it</div></div><div class="sp"></div>
@@ -1535,20 +1535,20 @@ function reportsView(){
   ${!counted?`<div class="note info">Daily reports are counted from ${fmtDay(reportsFrom())}.</div>`:''}${miss.length?`<div class="note bad">No report yet for ${fmtDay(d)}: <span class="ar">${miss.map(a=>esc(a.name)).join(', ')}</span></div>`:ag.length?'<div class="note good">Every agent added a report for this day ✓</div>':''}
   <div class="tbl-wrap"><table class="cards"><thead><tr><th>Agent</th><th>Status</th><th>Leads in</th><th>No answer</th><th>WhatsApp</th><th>Max 2 calls</th><th>Qualified</th><th>Not qualified</th><th>Reservations</th><th>Checklist</th></tr></thead><tbody>
   ${ag.map(a=>{const r=by[a.id];if(!r)return `<tr><td data-l="Agent"><b class="ar">${esc(a.name)}</b></td><td data-l="Status"><span class="pill red">Not added</span></td><td colspan="8"></td></tr>`;
-   return `<tr class="click" data-act="rep-open" data-id="${r.id}"><td data-l="Agent"><b class="ar">${esc(a.name)}</b></td><td data-l="Status"><span class="pill green">Added ${fmtTime(r.created_at)}</span>${r.updated_at&&r.updated_at.slice(0,16)!==r.created_at.slice(0,16)?' <span class="pill">edited</span>':''}</td>
+   return `<tr class="click" data-act="rep-open" data-id="${r.id}"><td data-l="Agent"><b class="ar">${esc(a.name)}</b></td><td data-l="Status">${repPill(r.report_date,r.created_at)}${r.updated_at&&r.updated_at.slice(0,16)!==r.created_at.slice(0,16)?' <span class="pill">edited</span>':''}</td>
     <td class="n" data-l="Leads in">${r.received}</td><td class="n" data-l="No answer">${r.no_answer}</td><td class="n" data-l="WhatsApp">${r.want_wp}</td><td data-l="Max 2 calls">${r.max_twice?'✅':'❌'}</td><td class="n" data-l="Qualified">${r.qualified}</td><td class="n" data-l="Not qualified">${r.not_qualified}</td><td class="n" data-l="Reservations"><b>${r.reservations}</b></td><td class="n" data-l="Checklist">${Object.values(r.checklist||{}).filter(Boolean).length} of ${(r.checklist_items||list).length}</td></tr>`}).join('')||'<tr><td colspan="10" class="empty">No agents yet</td></tr>'}
   </tbody></table></div>`;
 }
 function repTable(rows,showAgent){
   if(!rows)return '<div class="empty"><span class="spin"></span></div>';const list=checklist();
   return `<div class="tbl-wrap"><table class="cards"><thead><tr><th>Day</th><th>Leads in</th><th>No answer</th><th>WhatsApp</th><th>Qualified</th><th>Reservations</th><th>Checklist</th><th>Added</th></tr></thead><tbody>
-  ${rows.map(r=>`<tr class="click" data-act="rep-open" data-id="${r.id}"><td data-l="Day"><b>${fmtDay(r.report_date)}</b></td><td class="n" data-l="Leads in">${r.received}</td><td class="n" data-l="No answer">${r.no_answer}</td><td class="n" data-l="WhatsApp">${r.want_wp}</td><td class="n" data-l="Qualified">${r.qualified}</td><td class="n" data-l="Reservations"><b>${r.reservations}</b></td><td class="n" data-l="Checklist">${Object.values(r.checklist||{}).filter(Boolean).length} of ${(r.checklist_items||list).length}</td><td data-l="Added">${fmtWhen(r.created_at)}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">No reports yet. Click "+ Add report".</td></tr>'}
+  ${rows.map(r=>`<tr class="click" data-act="rep-open" data-id="${r.id}"><td data-l="Day"><b>${fmtDay(r.report_date)}</b></td><td class="n" data-l="Leads in">${r.received}</td><td class="n" data-l="No answer">${r.no_answer}</td><td class="n" data-l="WhatsApp">${r.want_wp}</td><td class="n" data-l="Qualified">${r.qualified}</td><td class="n" data-l="Reservations"><b>${r.reservations}</b></td><td class="n" data-l="Checklist">${Object.values(r.checklist||{}).filter(Boolean).length} of ${(r.checklist_items||list).length}</td><td data-l="Added">${fmtWhen(r.created_at)}${repLate(r.report_date,r.created_at)?' <span class="pill red">Late</span>':''}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">No reports yet. Click "+ Add report".</td></tr>'}
   </tbody></table></div>`;
 }
 function reportForm(r){
   const list=r&&r.checklist_items||checklist();const ck=r?r.checklist||{}:{};const govs=new Set(r?r.governorates||[]:[]);const v=k=>r?r[k]:'';
   const num=(k,t)=>`<div class="field"><label for="rp-${k}">${t}</label><input class="inp num" type="number" min="0" id="rp-${k}" value="${esc(v(k)??'')}"></div>`;
-  return `<div class="row"><div class="field" style="max-width:220px"><label for="rp-date">Report date <i>*</i></label><input type="date" class="inp" id="rp-date" value="${esc(r?r.report_date:today())}" max="${today()}" ${r?'disabled':''}></div></div>
+  return `<div class="row"><div class="field" style="max-width:220px"><label for="rp-date">Report date <i>*</i></label><input type="date" class="inp" id="rp-date" value="${esc(r?r.report_date:repDay())}" max="${repDay()}" ${r?'disabled':''}></div><div class="hint" style="align-self:end">Send it between ${fmtTime(repWin(r?r.report_date:repDay()).open)} and ${fmtTime(repWin(r?r.report_date:repDay()).close)}. After that it counts as late.</div></div>
    <div class="row">${num('received','Leads assigned to you')}${num('no_answer','No answer / phone off')}${num('want_wp','Want details on WhatsApp')}</div>
    <div class="row">${num('qualified','Qualified')}${num('not_qualified','Not qualified')}${num('reservations','Reservations')}</div>
    <label class="row" style="gap:8px"><input type="checkbox" id="rp-twice" ${!r||r.max_twice?'checked':''}> I called each person no more than twice today</label>
@@ -1573,6 +1573,7 @@ async function saveReport(){
   const row={agent_id:m.agent,report_date:d,received:n('received'),no_answer:n('no_answer'),want_wp:n('want_wp'),qualified:n('qualified'),not_qualified:n('not_qualified'),reservations:n('reservations'),
     max_twice:$('#rp-twice').checked,governorates:[...document.querySelectorAll('.rp-gov:checked')].map(x=>x.value),cases:$('#rp-cases').value.trim(),res_lead_dates:$('#rp-resd').value.trim(),
     checklist:ck,checklist_items:checklist(),notes:$('#rp-notes').value.trim(),updated_at:nowISO()};
+  if(!m.id&&!isAdmin()&&nowISO()<repWin(d).open){toast('The daily report opens at '+fmtTime(repWin(d).open)+'. Send it between '+fmtTime(repWin(d).open)+' and '+fmtTime(repWin(d).close)+'.');return}
   if(!m.id){const ex=await Q(S.sb.from('daily_reports').select('id').eq('agent_id',m.agent).eq('report_date',d).maybeSingle()).catch(()=>null);if(ex&&ex.id){toast('You already have a report for that day. Open it from the list to edit it.');return}}
   const ok=await guard(()=>m.id?Q(S.sb.from('daily_reports').update(row).eq('id',m.id)):Q(S.sb.from('daily_reports').insert(row)),m.id?'Report updated ✓':'Report saved ✓');
   if(ok){closeModal();loadView()}
@@ -2036,7 +2037,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=83;
+const APP_VER=84;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2155,12 +2156,12 @@ async function teamNumbers(d,ids){
   return ids.map(id=>{const calls=ev.filter(e=>e.by===id&&e.type==='call');const leadsCalled=new Set(calls.map(c=>c.lead_id));
     const money=pays.filter(p=>p.reservations&&p.reservations.agent_id===id).reduce((s,p)=>s+(p.kind==='refund'?-1:1)*(+p.amount||0),0);const rep=reps.find(r=>r.agent_id===id);
     return {id,name:pname(id),assigned:leads.filter(l=>l.agent_id===id).length,calls:calls.length,people:leadsCalled.size,reached:calls.filter(c=>!NO_REACH.includes(c.status)).length,
-      qualified:calls.filter(c=>c.data&&c.data.qualified===true).length,reservations:res.filter(r=>r.agent_id===id&&r.status!=='Cancelled').length,collected:money,report:rep?fmtTime(rep.created_at):''}})}
+      qualified:calls.filter(c=>c.data&&c.data.qualified===true).length,reservations:res.filter(r=>r.agent_id===id&&r.status!=='Cancelled').length,collected:money,report:rep?fmtTime(rep.created_at):'',late:rep?repLate(d,rep.created_at):false}})}
 function teamTable(team){
   if(!team||!team.length)return '<div class="hint">No team members.</div>';
   const t={assigned:0,calls:0,people:0,reached:0,qualified:0,reservations:0,collected:0};team.forEach(r=>Object.keys(t).forEach(k=>t[k]+=r[k]||0));
   return `<div class="tbl-wrap"><table class="cards"><thead><tr><th>Agent</th><th>Leads given</th><th>Calls</th><th>People called</th><th>Reached</th><th>Qualified</th><th>Reservations</th><th>Collected</th><th>Daily report</th></tr></thead><tbody>
-   ${team.map(r=>`<tr><td data-l="Agent"><b class="ar">${esc(r.name)}</b></td><td class="n" data-l="Leads given">${r.assigned}</td><td class="n" data-l="Calls">${r.calls}</td><td class="n" data-l="People called">${r.people}</td><td class="n" data-l="Reached">${r.reached}</td><td class="n" data-l="Qualified">${r.qualified}</td><td class="n" data-l="Reservations"><b>${r.reservations}</b></td><td class="n" data-l="Collected">${egp(r.collected)}</td><td data-l="Daily report">${r.report?`<span class="pill green">Added ${esc(r.report)}</span>`:'<span class="pill red">Not added</span>'}</td></tr>`).join('')}
+   ${team.map(r=>`<tr><td data-l="Agent"><b class="ar">${esc(r.name)}</b></td><td class="n" data-l="Leads given">${r.assigned}</td><td class="n" data-l="Calls">${r.calls}</td><td class="n" data-l="People called">${r.people}</td><td class="n" data-l="Reached">${r.reached}</td><td class="n" data-l="Qualified">${r.qualified}</td><td class="n" data-l="Reservations"><b>${r.reservations}</b></td><td class="n" data-l="Collected">${egp(r.collected)}</td><td data-l="Daily report">${r.report?(r.late?`<span class="pill red">Late · ${esc(r.report)}</span>`:`<span class="pill green">Added ${esc(r.report)}</span>`):'<span class="pill red">Not added</span>'}</td></tr>`).join('')}
    <tr style="font-weight:700"><td>Team total</td><td class="n">${t.assigned}</td><td class="n">${t.calls}</td><td class="n">${t.people}</td><td class="n">${t.reached}</td><td class="n">${t.qualified}</td><td class="n">${t.reservations}</td><td class="n">${egp(t.collected)}</td><td>${team.filter(r=>r.report).length} of ${team.length}</td></tr></tbody></table></div>`}
 async function loadMgrReports(){
   const d=S.rf.mdate||'';let q=S.sb.from('manager_reports').select('*').order('report_date',{ascending:false}).order('created_at',{ascending:false}).limit(120);
@@ -2524,7 +2525,14 @@ async function mentoringClick(act,a,id){
 function monthRange(m){const [y,mo]=m.split('-').map(Number);return [`${y}-${pad(mo)}-01`,dstr(new Date(y,mo,0))]}
 const logTypes=()=>setting('log_types',[]);
 const logType=k=>logTypes().find(t=>t.key===k)||{key:k,label:k,kind:'violation',deduct:0};
-function reportDeadlineISO(d){const [h,m]=String(setting('report_deadline','23:00')).split(':').map(Number);const x=parseD(d);x.setHours(h||23,m||0,0,0);return x.toISOString()}
+// the daily report for day d is sent between "opens" (default 11:30 PM on d) and the deadline (default 12:00 AM, i.e. the start of d+1)
+function repWin(d){const hm=(k,def)=>String(setting(k,def)||def).split(':').map(Number);const [oh,om]=hm('report_open','23:30'),[ch,cm]=hm('report_deadline','00:00');
+  const o=parseD(d);o.setHours(oh||0,om||0,0,0);const c=parseD(d);c.setHours(ch||0,cm||0,0,0);if(c<=o)c.setDate(c.getDate()+1);return {open:o.toISOString(),close:c.toISOString()}}
+function reportDeadlineISO(d){return repWin(d).close}
+const repLate=(d,created)=>!!created&&created>repWin(d).close;
+// before 6 AM the report you write is still yesterday's
+const repDay=()=>{const n=new Date();if(n.getHours()<6){n.setDate(n.getDate()-1)}return dstr(n)};
+const repPill=(d,created)=>repLate(d,created)?`<span class="pill red">Late · ${fmtTime(created)}</span>`:`<span class="pill green">Added ${fmtTime(created)}</span>`;
 async function loadAtt(){
   if(!S.att.month)S.att.month=today().slice(0,7);if(!S.att.tab)S.att.tab='log';const [from,to]=monthRange(S.att.month);
   const [act,log,reps]=await Promise.all([Q(S.sb.rpc('activity_days',{p_from:from,p_to:to})),all(()=>S.sb.from('staff_log').select('*').gte('day',from).lte('day',to).order('created_at')),
@@ -2732,7 +2740,7 @@ ${backupsView()}
    <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Kind</th><th>Default deduction (days)</th><th></th></tr></thead><tbody id="lt-body">
    ${logTypes().map((t,i)=>`<tr data-key="${esc(t.key)}"><td><input class="inp lt-label" value="${esc(t.label)}" aria-label="Name"></td><td><select class="inp lt-kind" aria-label="Kind"><option value="leave" ${t.kind==='leave'?'selected':''}>Leave</option><option value="violation" ${t.kind==='violation'?'selected':''}>Violation</option></select></td><td><input type="number" step="0.25" min="0" class="inp num lt-ded" value="${esc(t.deduct)}" style="width:110px" aria-label="Deduction"></td><td><button class="btn sm ghost" data-act="lt-del" aria-label="Remove">✕</button></td></tr>`).join('')}
    </tbody></table></div><div style="padding:0 16px 14px">${svBtn('log_types','Save types')}</div></div>
-  <div class="card" data-sv><h2>Daily report deadline</h2><div class="row"><input type="time" class="inp" id="set-deadline" value="${esc(setting('report_deadline','23:00'))}"><span class="hint">A report added after this time on its day is flagged as late.</span></div>${svBtn('report_deadline','Save deadline')}</div>
+  <div class="card" data-sv><h2>Daily report time</h2><div class="row"><div class="field" style="max-width:160px"><label for="set-open">Opens</label><input type="time" class="inp" id="set-open" value="${esc(setting('report_open','23:30'))}"></div><div class="field" style="max-width:160px"><label for="set-deadline">Deadline</label><input type="time" class="inp" id="set-deadline" value="${esc(setting('report_deadline','00:00'))}"></div><span class="hint">Agents can send the day's report from "Opens". After the deadline (a deadline at or before "Opens" means the next day, e.g. 12:00 AM) it is marked late. No report at all is marked missing.</span></div>${svBtn('report_deadline','Save times')}</div>
   <div class="card" data-sv><h2>Daily report checklist</h2><textarea class="inp ar" dir="auto" id="set-check" rows="11">${esc(checklist().join('\n'))}</textarea><div class="hint">One item per line</div>${svBtn('checklist','Save checklist')}</div>
   <div class="hint">Every section has its own Save button. Nothing changes until you click it.</div>`;
 }
@@ -2970,7 +2978,7 @@ document.addEventListener('click',async e=>{
   else if(act==='sv'){const k=a.dataset.k;const lines=q=>$(q).value.split('\n').map(x=>x.trim()).filter(Boolean);let value;
     if(k==='platforms'){value=lines('#set-platforms');if(!value.length){toast('Add at least one channel');return}}
     else if(k==='checklist')value=lines('#set-check');
-    else if(k==='report_deadline')value=$('#set-deadline').value||'23:00';
+    else if(k==='report_deadline'){value=$('#set-deadline').value||'00:00';const ov=$('#set-open').value||'23:30';await Q(S.sb.from('settings').upsert([{key:'report_open',value:ov}]));S.settings.report_open=ov}
     else if(k==='refund_rules'){const pct=+$('#rf-pct').value;if(!(pct>=0&&pct<=100)){toast('The percent must be between 0 and 100');return}value={keep_before_start:Math.max(0,+$('#rf-keep').value||0),pct_after_start:pct}}
     else if(k==='log_types'){value=[...document.querySelectorAll('#lt-body tr')].map(tr=>{const label=tr.querySelector('.lt-label').value.trim();return {key:tr.dataset.key||label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||('t'+Date.now()),label,kind:tr.querySelector('.lt-kind').value,deduct:+tr.querySelector('.lt-ded').value||0}}).filter(t=>t.label);
       document.querySelectorAll('#lt-body tr').forEach((tr,n)=>{if(!tr.dataset.key&&value[n])tr.dataset.key=value[n].key})}
