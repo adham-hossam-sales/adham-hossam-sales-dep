@@ -63,3 +63,9 @@ begin
                         body := jsonb_build_object('action','auto','key',(select value from app_secrets where key='auto_dist_key')),
                         headers := '{"Content-Type":"text/plain"}'::jsonb, timeout_milliseconds := 60000);
 end $f$;
+
+-- 16/12 fixes (applied in the SQL editor):
+-- * pg_net needs Content-Type application/json (auto_dist_tick headers changed).
+-- * the website key (anon) has a short time limit, so the work is split: auto_dist_load (Apps Script loads rows, fast),
+--   auto_dist_finish (skips + distribute_inbox, runs inside the minute job), auto_dist_status / auto_dist_colored (Apps Script polls, then colours).
+-- * cron job 2 (auto_dist_tick) now runs every minute: select cron.alter_job(2, schedule := '* * * * *');

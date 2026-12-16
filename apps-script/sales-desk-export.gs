@@ -525,11 +525,14 @@ function autoRun(b) {
         recs.push({ tab: x[0], row_no: r[0], name: r[2] || '', phone: ph, raw: String(r[3]), course: t.layout === 'manual' ? x[1] : autoCourse(r[4], x[1]), platform: '', note: String(r[3]) !== raw ? String(r[3]) : '', sheet_date: r[1] || '' }); });
     });
     const progress = {}; if (dmLast >= from) progress['Digital Marketing'] = dmLast;
-    const res = sbRpc('auto_dist_run', { p_key: key, p_rows: recs, p_progress: progress });
-    // colour every row that went out (given or skipped); rows still waiting stay white for the next run
-    const by = {}; (res.rows || []).forEach(function (r) { (by[r.tab] = by[r.tab] || []).push(r.row_no); });
+    // load the rows; the Sales Desk shares them out in its minute job (no time limit there), then we colour what went out
+    const ld = sbRpc('auto_dist_load', { p_key: key, p_rows: recs, p_progress: progress });
+    let st = null; for (let i = 0; i < 20; i++) { Utilities.sleep(15000); st = sbRpc('auto_dist_status', { p_key: key }); if (st && st.stage === 'done') break; }
+    if (!st || st.stage !== 'done') return { ok: false, error: 'the distribution did not finish in 5 minutes', read: recs.length, added: ld.added, bad: bad };
+    const by = {}; (st.rows || []).forEach(function (r) { (by[r.tab] = by[r.tab] || []).push(r.row_no); });
     const colored = {}; Object.keys(by).forEach(function (t) { colored[t] = colorLeads({ tab: t, rows: by[t] }).colored; });
-    return { ok: true, read: recs.length, bad: bad, added: res.added, skipped: res.skipped, result: res.result, colored: colored };
+    sbRpc('auto_dist_colored', { p_key: key });
+    return { ok: true, read: recs.length, bad: bad, added: ld.added, skipped: st.skipped, result: st.result, colored: colored };
   } finally { lock.releaseLock(); }
 }
 
