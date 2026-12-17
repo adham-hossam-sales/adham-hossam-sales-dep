@@ -485,9 +485,9 @@ function tlRequest(b) {
    read the new numbers (Digital Marketing from where we stopped, the other tabs = rows not coloured yet),
    send them to the Sales Desk, which skips repeated / booked / recently called numbers and shares the rest by the
    distribution rules (daily cap, courses, nobody who is off today), then colour the rows that went out.
-   Edukido is not included: it goes to Zeina on the old CRM by hand. */
+   Edukido numbers go out as course Edukido (Zeina in the distribution rules). */
 const AUTO_TABS = [['Graphic & Editing', 'Graphic Empire'], ['PR & Events', 'PR Course'], ['مش محدد الكورس', 'Marketing Course'],
-  ['جرافيك/ايديتنج', 'Graphic Empire'], ['DM missed', 'Marketing Course'], ['Pr missed', 'PR Course']];
+  ['جرافيك/ايديتنج', 'Graphic Empire'], ['DM missed', 'Marketing Course'], ['Pr missed', 'PR Course'], ['Edukido', 'Edukido']];
 function sbRpc(fn, args) {
   const r = UrlFetchApp.fetch(SB_URL + '/rest/v1/rpc/' + fn, { method: 'post', contentType: 'application/json',
     headers: { apikey: SB_ANON, Authorization: 'Bearer ' + SB_ANON }, payload: JSON.stringify(args), muteHttpExceptions: true });
@@ -503,7 +503,7 @@ function autoPhone(raw) {
   if (t.charAt(0) === '+' || d.indexOf('00') === 0 || /^(966|971|965|974|973|968|249|970|962|961|212|218|216|213|44|1)\d{6,}$/.test(d)) { d = d.replace(/^00/, ''); return d.length >= 8 && d.length <= 15 ? '+' + d : null; }
   return null;
 }
-function autoCourse(c, def) { return /PR/i.test(c) ? 'PR Course' : /Graphic|Edit/i.test(c) ? 'Graphic Empire' : c ? 'Marketing Course' : def; }
+function autoCourse(c, def) { return /edu ?kido|ايدو/i.test(c) || def === 'Edukido' ? 'Edukido' : /PR/i.test(c) ? 'PR Course' : /Graphic|Edit/i.test(c) ? 'Graphic Empire' : c ? 'Marketing Course' : def; }
 function autoRun(b) {
   const key = String(b.key || '');
   const prog = sbRpc('auto_dist_progress', { p_key: key });     // null when the key is wrong
