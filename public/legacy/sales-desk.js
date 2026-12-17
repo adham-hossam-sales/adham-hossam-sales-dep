@@ -117,7 +117,8 @@ function periodRange(p){p=p||S.period;const t=today();
 const periodName=()=>PERIODS.find(p=>p[0]===S.period)[1];
 function genPassword(){const c='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';let s='';const a=new Uint32Array(10);crypto.getRandomValues(a);a.forEach(x=>s+=c[x%c.length]);return s}
 /* agent filter list: a team leader also gets themselves at the top, to see only their own calls */
-function filterAgents(){const l=myAgents();if(S.me&&S.me.role==='tl')return [{id:S.me.id,name:'Me — '+S.me.name},...l.filter(a=>a.id!==S.me.id)];return l}
+function filterAgents(){const l=myAgents();if(S.me&&S.me.role==='tl')return [{id:S.me.id,name:'Me — '+S.me.name},...l.filter(a=>a.id!==S.me.id)];
+  if(isAdmin()){const gone=Object.values(S.profiles).filter(p=>p.active===false&&p.role==='agent').sort((a,b)=>a.name.localeCompare(b.name)).map(p=>({id:p.id,name:p.name+' (left)'}));return [...l,...gone]}return l}
 function myAgents(){const all=Object.values(S.profiles).filter(p=>p.active&&takesCalls(p));
   if(isAdmin())return all.sort((a,b)=>a.name.localeCompare(b.name));
   if(S.me.role==='tl')return all.filter(p=>p.tl_id===S.me.id).sort((a,b)=>a.name.localeCompare(b.name));
@@ -169,9 +170,14 @@ const courseLabel=n=>{const c=S.courses.find(x=>x.name===n);return c&&c.parent?c
 const isCourseParent=n=>S.courses.some(c=>c.active&&c.parent===n);
 // booking needs a real course: a lead on Edukido books Young Director or Business & Finance (first one picked by default)
 const isEdu=n=>{const c=S.courses.find(x=>x.name===n);return !!c&&(c.name==='Edukido'||c.parent==='Edukido')};
+// a typed number matches however it is saved (01…, +201…, 201…, Arabic digits)
+const phoneHit=(v,q)=>{const d=String(enDigits(q)).replace(/\D/g,'').replace(/^(?:20|0)/,'');return d.length>=4&&String(v||'').replace(/\D/g,'').includes(d)};
+const courseSet=n=>[n,...S.courses.filter(c=>c.parent===n).map(c=>c.name)];
+const byCourse=(q,n)=>isCourseParent(n)?q.in('course',courseSet(n)):q.eq('course',n);
 const bookCourse=n=>isCourseParent(n)?(S.courses.find(c=>c.active&&c.parent===n)||{}).name:n;
 const courseOpt=(n,sel)=>`<option value="${esc(n)}" ${sel?'selected':''}>${esc(courseLabel(n))}</option>`;
 const platforms=()=>setting('platforms',['Instagram','Facebook','TikTok']);
+const filterPlatforms=()=>[...new Set([...platforms(),'WhatsApp','Phone call','Referral'])];
 const checklist=()=>setting('checklist',[]);
 const weeklyOff=()=>setting('weekly_off',[]);
 const staffOff=()=>setting('staff_off',{})||{};
@@ -499,7 +505,7 @@ function leadsQuery(sel,opts,tabOver){
   if(byRes)qb=qb.in('id',S._resIds.length?S._resIds:['00000000-0000-0000-0000-000000000000']);
   else if(tab==='all'&&!f.q.trim())qb=givenIn(qb,from,to);
   if(f.status)qb=qb.eq('status',f.status);
-  if(f.course)qb=qb.eq('course',f.course);
+  if(f.course)qb=byCourse(qb,f.course);
   if(f.platform)qb=qb.eq('platform',f.platform);
   if(f.agent)qb=f.agent==='none'?qb.is('agent_id',null):qb.eq('agent_id',f.agent);
   const q=enDigits(f.q).trim().replace(/[%,()*]/g,'');
@@ -511,15 +517,15 @@ function leadsQuery(sel,opts,tabOver){
 }
 async function loadDue(agent){let q=fuScope(S.sb.from('leads').select('*')).or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).order('follow_up').limit(100);
   if(asAgent())q=q.eq('agent_id',S.me.id);else if(agent)q=agent==='none'?q.is('agent_id',null):q.eq('agent_id',agent);
-  const f=S.f;if(f.course)q=q.eq('course',f.course);if(f.platform)q=q.eq('platform',f.platform);return await Q(q)}
+  const f=S.f;if(f.course)q=byCourse(q,f.course);if(f.platform)q=q.eq('platform',f.platform);return await Q(q)}
 async function loadLeads(){
   {const [from,to]=periodRange();try{S._resIds=[...new Set(((await all(()=>S.sb.from('reservations').select('lead_id').gte('res_date',from).lte('res_date',to).neq('status','Cancelled')))||[]).map(x=>x.lead_id).filter(Boolean))]}catch(e){S._resIds=null}}
   const f=S.f;const fu=f.tab==='fu'||f.tab==='later';let qb=leadsQuery('*',{count:'exact'});
   qb=fu?qb.order('follow_up',{ascending:true}).order('follow_up_at',{ascending:true,nullsFirst:true}):qb.order('created_at',{ascending:false});
   const [r,due]=await Promise.all([Q(qb.range(f.page*PAGE,f.page*PAGE+PAGE-1)),
     /* call-backs whose time has come show on top of the new calls, flagged, until someone calls them */
-    f.tab==='new'&&!f.page?loadDue(asAgent()?null:f.agent):Promise.resolve([])]);
-  let sq=staleQ(S.sb.from('leads').select('id',{count:'exact',head:true}));if(asAgent())sq=sq.eq('agent_id',S.me.id);else if(f.agent&&f.agent!=='none')sq=sq.eq('agent_id',f.agent);
+    f.tab==='new'&&!f.page&&!f.q.trim()&&(!f.status||f.status==='New')?loadDue(asAgent()?null:f.agent):Promise.resolve([])]);
+  let sq=staleQ(S.sb.from('leads').select('id',{count:'exact',head:true}));if(asAgent())sq=sq.eq('agent_id',S.me.id);else if(f.agent&&f.agent!=='none')sq=sq.eq('agent_id',f.agent);if(f.course)sq=byCourse(sq,f.course);if(f.platform)sq=sq.eq('platform',f.platform);
   const TABS=['all','new','stale','later','fu','res'];
   const [stale,...tc]=await Promise.all([Q(sq).then(x=>x.count||0,e=>{console.warn('stale',e);return 0}),
     ...TABS.map(k=>Q(leadsQuery('id',{count:'exact',head:true},k)).then(x=>x.count||0,()=>null))]);
@@ -693,7 +699,7 @@ function leadsView(){
   <div class="row"><input class="inp" id="f-q" data-in="q" placeholder="Search by name or number…" value="${esc(f.q)}" style="flex:2;min-width:180px">
    <select class="inp" data-ch="f.status" id="f-st"><option value="">All statuses</option>${STATUSES.map(s=>`<option ${f.status===s.k?'selected':''}>${s.k}</option>`).join('')}</select>
    <select class="inp" data-ch="f.course" id="f-co"><option value="">All courses</option>${courseNames().map(x=>courseOpt(x,f.course===x)).join('')}</select>
-   <select class="inp" data-ch="f.platform" id="f-pl"><option value="">All channels</option>${platforms().map(x=>`<option ${f.platform===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
+   <select class="inp" data-ch="f.platform" id="f-pl"><option value="">All channels</option>${filterPlatforms().map(x=>`<option ${f.platform===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
    ${mgr?`<select class="inp ar" data-ch="f.agent" id="f-ag"><option value="">All agents</option>${isAdmin()?`<option value="none" ${f.agent==='none'?'selected':''}>Unassigned</option>`:''}${filterAgents().map(a=>`<option value="${a.id}" ${f.agent===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`:''}</div>
   ${mgr&&S.sel.size?`<div class="note info row">${plural(S.sel.size,'lead')} selected · Move to <select class="inp ar" id="bulk-to"><option value="">— Pick an agent —</option>${myAgents().map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select><button class="btn sm pri" data-act="bulk-move">Move</button><button class="btn sm" data-act="sel-clear">Clear</button></div>`:''}
   <div class="tbl-wrap"><table class="cards"><thead><tr>${mgr?'<th><input type="checkbox" data-act="sel-all" aria-label="Select all on this page"></th>':''}<th>Client</th><th>Course · Channel</th>${mgr?'<th>Agent</th>':''}<th>Status</th><th>Last call</th><th>Calls</th><th>Follow-up</th><th>Came in</th><th></th></tr></thead><tbody>
@@ -1634,7 +1640,7 @@ async function loadInterns(){
 function internsView(){
   const all=S.d.interns;const f=S.inf;const q=f.q.trim().toLowerCase();
   if(!all)return '<div class="empty"><span class="spin"></span></div>';
-  const list=all.filter(i=>(!f.st||i.status===f.st)&&(!q||(i.name||'').toLowerCase().includes(q)||(i.phone||'').includes(q)));
+  const list=all.filter(i=>(!f.st||i.status===f.st)&&(!q||(i.name||'').toLowerCase().includes(q)||phoneHit(i.phone,q)));
   const c=k=>all.filter(i=>i.status===k).length;const avg=all.length?(all.reduce((s,i)=>s+i.attempts.filter(a=>a.result!=='noshow').length,0)/all.length).toFixed(1):'—';
   return `<div class="head"><div><h1>Interviews</h1><div class="sub">Students who finished a course and are interviewing for the internship (which includes the sales track)</div></div><div class="sp"></div><button class="btn" data-act="in-xlsx">⬇ Google Sheet</button><button class="btn pri" data-act="in-new">+ New applicant</button></div>
   <div class="kpis">${kpi('All applicants',all.length)}${kpi('Under review',c('pending'))}${kpi('Accepted',c('accepted'))}${kpi('Rejected',c('rejected'))}${kpi('Avg. interviews attended',avg)}</div>
@@ -1784,7 +1790,7 @@ function roundRows(D){
   const q=S.rd.q.trim().toLowerCase();const att=ATT[S.rd.att||'in']||ATT.all;
   const G=D.G||(D.G=roundGroups(D.ents,(D.rounds.find(r=>r.id===S.rd.round)||{}).name));
   return D.ents.filter(e=>(S.rd.tab==='all'||G.tabOf(e)===S.rd.tab)&&att(e)&&(!S.rd.ag||agentName(e)===S.rd.ag)&&(!S.rd.st||e.status===S.rd.st)
-    &&(!q||[e.name,e.phone,e.email,e.notes,e.agent,e.ref,e.received_on].some(v=>String(v||'').toLowerCase().includes(q))));
+    &&(!q||phoneHit(e.phone,q)||[e.name,e.phone,e.email,e.notes,e.agent,e.ref,e.received_on].some(v=>String(v||'').toLowerCase().includes(q))));
 }
 function roundSheetView(D){
   const r=D.rounds.find(x=>x.id===S.rd.round);if(!r){S.rd.round=null;return roundsListView({...D,ents:[]})}
@@ -2058,7 +2064,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=87;
+const APP_VER=88;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
