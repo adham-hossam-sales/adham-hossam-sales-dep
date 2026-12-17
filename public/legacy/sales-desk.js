@@ -502,7 +502,8 @@ function leadsQuery(sel,opts,tabOver){
   else if(tab==='stale')qb=staleQ(qb);
   /* booked clients follow the booking date of the period, not the day the number was given */
   const byRes=!f.q.trim()&&Array.isArray(S._resIds)&&(tab==='res'||(tab==='all'&&f.status==='Reserved'));
-  if(byRes)qb=qb.in('id',S._resIds.length?S._resIds:['00000000-0000-0000-0000-000000000000']);
+  /* …plus clients marked Reserved without a booking row (brought over from the old CRM), by the day they were given */
+  if(byRes){const x=startISO(from),y=endISO(to);qb=qb.or(`${S._resIds.length?`id.in.(${S._resIds.join(',')}),`:''}and(assigned_at.gte."${x}",assigned_at.lt."${y}"),and(assigned_at.is.null,created_at.gte."${x}",created_at.lt."${y}")`)}
   else if(tab==='all'&&!f.q.trim())qb=givenIn(qb,from,to);
   if(f.status)qb=qb.eq('status',f.status);
   if(f.course)qb=byCourse(qb,f.course);
@@ -2064,7 +2065,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=88;
+const APP_VER=89;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
