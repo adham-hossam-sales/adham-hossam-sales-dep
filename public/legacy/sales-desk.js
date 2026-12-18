@@ -867,6 +867,13 @@ async function pushResToSheet(id,x,quiet){
     if(!quiet)toast(d.length&&d.every(t=>t.skipped)?'This number is already in the round sheet, so it was not added again':'Added to the round Google Sheet ✓');return true}
   catch(e){console.error(e);try{await S.sb.rpc('mark_res_sheet',{p_id:id,p_ok:false,p_note:'Not in the sheet: '+(e.message||e)})}catch(_){}
     toast('The reservation is saved, but it did not reach the Google Sheet: '+(e.message||e));return false}}
+/* a reviewed / paid refund request → its row in the finance refunds Google Sheet (added on review, status updated when paid) */
+async function refundToSheet(id){
+  try{const {data:{session}}=await S.sb.auth.getSession();
+    const res=await fetch(gsheetUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'refundlog',access_token:session&&session.access_token,id:+id})});
+    const j=await res.json().catch(()=>null);if(!j||!j.ok)throw new Error((j&&j.error)||('HTTP '+res.status));
+    if(j.row)toast(j.added?`Added to the refunds sheet ✓ (row ${j.row})`:`Refunds sheet updated ✓ (row ${j.row}: ${j.status})`);return j}
+  catch(e){console.error(e);toast('Saved, but it did not reach the refunds sheet: '+(e.message||e));return null}}
 /* refund request / withdrawal → the client's row turns red in every round Google Sheet */
 async function markSheetRed(p,why){
   try{const {data:{session}}=await S.sb.auth.getSession();
@@ -1172,9 +1179,9 @@ async function rrAct(act,a,id){
     a.disabled=true;const ok=await guard(async()=>{const proof=await uploadProof('rr-reqproof','refund-req');return Q(S.sb.rpc('refund_request',{p_res:m.res.id,p_kind:$('#rr-kind').value,p_amount:amt,p_why:why,p_method:$('#rr-meth').value,p_phone:normPhone(ph)||ph,p_name:nm,p_proof:proof}))},'Refund request sent to your team leader ✓');a.disabled=false;if(ok){markSheetRed({reservation_id:m.res.id},'refund');await rrReload()}return}
   if(act==='rr-approve'||act==='rr-reject'||act==='rr-defer'){const amt=+$('#rv-amt').value;const note=$('#rv-note').value.trim();
     if(act!=='rr-approve'&&!note){toast('Write a note');return}
-    a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_review',{p_id:+id,p_action:act.slice(3),p_amount:act==='rr-approve'?amt:null,p_note:note||null})),act==='rr-approve'?'Approved ✓ Finance will send it':act==='rr-defer'?'Marked as deferred ✓ Move the client in Rounds':'Rejected');a.disabled=false;if(ok)await rrReload();return}
+    a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_review',{p_id:+id,p_action:act.slice(3),p_amount:act==='rr-approve'?amt:null,p_note:note||null})),act==='rr-approve'?'Approved ✓ Finance will send it':act==='rr-defer'?'Marked as deferred ✓ Move the client in Rounds':'Rejected');a.disabled=false;if(ok){await rrReload();refundToSheet(id)}return}
   if(act==='rr-pay-save'){
-    a.disabled=true;const ok=await guard(async()=>{const path=await uploadProof('rr-proof','refund');await Q(S.sb.rpc('refund_pay',{p_id:+id,p_method:$('#rp-meth').value,p_date:$('#rp-date').value||today(),p_proof:path,p_note:$('#rp-note').value.trim()||null}))},'Refund marked as paid ✓');a.disabled=false;if(ok)await rrReload();return}
+    a.disabled=true;const ok=await guard(async()=>{const path=await uploadProof('rr-proof','refund');await Q(S.sb.rpc('refund_pay',{p_id:+id,p_method:$('#rp-meth').value,p_date:$('#rp-date').value||today(),p_proof:path,p_note:$('#rp-note').value.trim()||null}))},'Refund marked as paid ✓');a.disabled=false;if(ok){await rrReload();refundToSheet(id)}return}
   if(act==='rr-cancel'){if(!confirm('Withdraw this refund request?'))return;const ok=await guard(()=>Q(S.sb.rpc('refund_cancel',{p_id:+id})),'Request withdrawn');if(ok)await rrReload();return}
 }
 
@@ -2081,7 +2088,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=92;
+const APP_VER=93;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;

@@ -21,6 +21,7 @@ function doPost(e) {
     if (body.action === 'probe') { checkAdmin(body.access_token); return out(probe()); }
     if (body.action === 'move') { checkAdmin(body.access_token); return out(moveInSheet(body)); }
     if (body.action === 'tlreq') return out(tlRequest(body));
+    if (body.action === 'refundlog') return out(refundLog(body));
     if (body.action === 'mirror') { checkAdmin(body.access_token); return out(mirrorTabs(body)); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
@@ -561,4 +562,52 @@ function writeEdukido(r, x) {
   if (row > 2) ws.getRange(row - 1, 1, 1, 11).copyTo(ws.getRange(row, 1, 1, 11), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
   ws.getRange(row, 1, 1, 11).setValues([[num + 1, date, r.client_name || 'Unknown', "'" + phoneTxt, r.mother_name || '', mpTxt ? "'" + mpTxt : '', r.father_name || '', loc, course, type, notes]]);
   return { ok: true, sheet: ss.getName(), done: [{ tab: 'Reservations', row: row }] };
+}
+
+/* ===== refund reviews → the finance refunds Google Sheet (tab "الحجوزات والاستردادات") =====
+   Called by the website after an admin / team leader reviews a request, and again when it is marked paid.
+   One row per request, found again by its contract code in the notes column, so a later step updates the same row. */
+const REFUND_SHEET = '18EEX9VcI0KtQ4yxFyaiEIAYIzMsBruiovHKTxA2MbxY';
+const REFUND_TAB = 'الحجوزات والاستردادات';
+function refundLog(b) {
+  const a = whoAmI(b.access_token);
+  if (['admin', 'tl', 'finance'].indexOf(a.me.role) < 0) throw new Error('Not allowed');
+  const get = function (path) { return JSON.parse(UrlFetchApp.fetch(SB_URL + '/rest/v1/' + path, { headers: a.h, muteHttpExceptions: true }).getContentText() || '[]'); };
+  const q = get('refund_requests?select=*&id=eq.' + encodeURIComponent(b.id))[0];
+  if (!q || !q.id) throw new Error('Refund request not found');
+  if (q.status === 'Cancelled' || q.status === 'Requested') return { ok: true, skipped: q.status };
+  const r = q.reservation_id ? (get('reservations?select=round_name,course&id=eq.' + q.reservation_id)[0] || {}) : {};
+  const ST = { Approved: 'قيد المراجعة', Paid: 'تم الاسترداد', Rejected: 'مرفوض', Deferred: 'مرفوض' };
+  const status = ST[q.status] || q.status;
+  const phone0 = function (x) { const d = String(x || '').replace(/\D/g, ''); const k = d.slice(-10); return k.length === 10 && k.charAt(0) === '1' ? '0' + k : String(x || ''); };
+  const day = function (x) { const d = x ? new Date(x) : new Date(); return new Date(Utilities.formatDate(d, 'Africa/Cairo', 'yyyy/MM/dd')); };
+  const rm = String(r.round_name || '').match(/(\d+)/);
+  const group = rm ? 'R' + rm[1] : (r.course || q.course || '');
+  const code = q.res_code || ('REQ-' + q.id);
+  const note = [q.status === 'Deferred' ? 'Deferred instead of refund' : '', q.review_note || '', q.why ? 'Why: ' + q.why : '', code].filter(String).join(' · ');
+  const reviewer = String(a.me.name || '').split(' ')[0];
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const ws = SpreadsheetApp.openById(REFUND_SHEET).getSheetByName(REFUND_TAB);
+    if (!ws) throw new Error('No tab ' + REFUND_TAB);
+    const first = 4, last = Math.max(ws.getLastRow(), first);
+    const v = ws.getRange(first, 1, last - first + 1, 13).getDisplayValues();
+    let row = 0, lastData = first - 1;
+    for (let i = 0; i < v.length; i++) {
+      if (String(v[i][3]).trim() !== '') lastData = first + i;
+      if (!row && String(v[i][12]).indexOf(code) >= 0) row = first + i;
+    }
+    const isNew = !row; if (isNew) row = lastData + 1;
+    if (isNew) {
+      ws.getRange(row, 5).setNumberFormat('@'); ws.getRange(row, 10).setNumberFormat('@');
+      ws.getRange(row, 1, 1, 13).setValues([[day(q.reviewed_at), reviewer, group, q.client_name || '', phone0(q.client_phone), +q.paid_snapshot || 0,
+        day(q.requested_at), q.amount != null ? +q.amount : +q.requested_amount || 0, q.wallet_name || '', phone0(q.wallet_phone), q.paid_method || q.method || '', status, note]]);
+      ws.getRange(row, 1).setNumberFormat('dd/MM/yyyy'); ws.getRange(row, 7).setNumberFormat('dd/MM/yyyy');
+    } else {
+      ws.getRange(row, 12).setValue(status);
+      if (q.amount != null) ws.getRange(row, 8).setValue(+q.amount);
+      if (q.paid_method) ws.getRange(row, 11).setValue(q.paid_method);
+    }
+    return { ok: true, row: row, added: isNew, status: status };
+  } finally { lock.releaseLock(); }
 }
