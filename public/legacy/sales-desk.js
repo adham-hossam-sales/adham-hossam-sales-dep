@@ -541,7 +541,7 @@ function newClientModal(){
    <div class="row"><div class="field"><label for="nc-name">Name</label><input class="inp" id="nc-name" dir="auto" placeholder="Client name"></div>
     <div class="field"><label for="nc-phone">Mobile <i>*</i></label><input class="inp" id="nc-phone" inputmode="tel" dir="ltr" placeholder="01xxxxxxxxx" data-act-in="nc-phone"></div></div>
    <div id="nc-dup" class="note" style="display:none"></div>
-   <div class="row"><div class="field"><label for="nc-course">Course <i>*</i></label><select class="inp" id="nc-course"><option value="">— Select —</option>${courseNames().map(c=>courseOpt(c)).join('')}</select></div>
+   <div class="row"><div class="field"><label for="nc-course">Course <i>*</i></label><select class="inp" id="nc-course" data-act-ch="nc-course"><option value="">— Select —</option>${courseNames().map(c=>courseOpt(c)).join('')}</select></div>
     <div class="field"><label for="nc-pl">Channel <i>*</i></label><select class="inp" id="nc-pl"><option value="">— Select —</option>${[...platforms(),'WhatsApp','Phone call','Walk-in','Referral'].filter((v,i,a)=>a.indexOf(v)===i).map(c=>`<option>${esc(c)}</option>`).join('')}</select></div></div>
    <div class="row"><div class="field"><label for="nc-city">Governorate</label><select class="inp" id="nc-city"><option value="">—</option>${GOVS.map(g=>`<option>${esc(g)}</option>`).join('')}</select></div>
     ${mgr?`<div class="field"><label for="nc-ag">Agent <i>*</i></label><select class="inp ar" id="nc-ag"><option value="">— Pick an agent —</option>${meOpt?`<option value="${S.me.id}">Me (${esc(S.me.name)})</option>`:''}${ags.filter(a=>a.id!==S.me.id).map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>`:`<div class="field"><label>Agent</label><div class="inp" style="background:var(--bg)">${esc(S.me.name)}</div></div>`}</div>
@@ -549,11 +549,18 @@ function newClientModal(){
   </div><div class="mf"><button class="btn ghost" data-act="close">Cancel</button><button class="btn pri" data-act="nc-save">Add client</button></div>`);
   setTimeout(()=>$('#nc-phone')&&$('#nc-phone').focus(),50)}
 let NC_T=null;
+const courseFam=c=>{const x=S.courses.find(k=>k.name===c);return x&&x.parent?x.parent:(c||'')};
+/* a number can be a client on several courses: only the client on the SAME course counts as "already here" */
 async function ncCheckDup(){const v=$('#nc-phone');const box=$('#nc-dup');if(!v||!box)return null;const ph=ncPhone(v.value);if(!ph){box.style.display='none';return null}
-  try{const {data,error}=await S.sb.rpc('lead_phone_owner',{p:ph});if(error)throw error;
-    if(data&&data.length&&!isAdmin()&&data.some(x=>x.status==='Reserved')){const own=data.some(x=>x.status==='Reserved'&&x.agent===S.me.name);box.style.display='';box.innerHTML=own?'⛔ This client already booked with you. Find them in your Reserved list.':'⛔ This client already booked with another agent, so you can\'t add them.';data.blocked=true;return data}
-    if(data&&data.length){box.style.display='';box.innerHTML=isMgr()?`⚠ This number is already in the system with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}). Adding it moves it to the agent you pick, as New. It leaves ${esc(data[0].agent)}'s list.`:'⚠ This number is already in the system. Adding it moves it to you, as New.';return data}
-    box.style.display='none';return []}catch(e){return null}}
+  try{const {data:all,error}=await S.sb.rpc('lead_phone_owner',{p:ph});if(error)throw error;
+    const course=($('#nc-course')||{}).value||'';const list=all||[];
+    if(!list.length){box.style.display='none';return []}
+    const lbl=x=>`<b>${esc(x.course||'no course')}</b> with ${esc(x.agent)} (${esc(x.status)})`;
+    if(!course){box.style.display='';box.innerHTML=`ℹ This number is already a client for ${list.map(lbl).join(', ')}. Pick the course: another course adds them as a new client for it; the same course ${isMgr()?'moves that client to the agent you pick':'moves that client to you'}.`;return Object.assign([],{pending:true})}
+    const data=list.filter(x=>courseFam(x.course)===courseFam(course));
+    if(!data.length){box.style.display='';box.innerHTML=`ℹ Already a client for ${list.map(lbl).join(', ')}. Adding them for <b>${esc(course)}</b> makes a separate client for this course (fine for someone taking two courses).`;return Object.assign([],{second:true})}
+    if(!isAdmin()&&data.some(x=>x.status==='Reserved')){const own=data.some(x=>x.status==='Reserved'&&x.agent===S.me.name);box.style.display='';box.innerHTML=own?`⛔ This client already booked ${esc(course)} with you. Find them in your Reserved list.`:`⛔ This client already booked ${esc(course)} with another agent, so you can't add them for it. Pick another course if they want a second one.`;data.blocked=true;return data}
+    box.style.display='';box.innerHTML=isMgr()?`⚠ This number is already a client for ${esc(course)} with <b>${esc(data[0].agent)}</b> (${esc(data[0].status)}). Adding it moves it to the agent you pick, as New. It leaves ${esc(data[0].agent)}'s list.`:`⚠ This number is already a client for ${esc(course)}. Adding it moves it to you, as New.`;return data}catch(e){return null}}
 async function ncSave(){
   const name=$('#nc-name').value.trim()||'Unknown',raw=$('#nc-phone').value,course=$('#nc-course').value,platform=$('#nc-pl').value,city=$('#nc-city').value||null,note=$('#nc-note').value.trim();
   const phone=ncPhone(raw);if(!phone){toast('Enter a valid mobile number: Egyptian, or with the country code like +966…');$('#nc-phone').focus();return}
@@ -561,8 +568,9 @@ async function ncSave(){
   if(!platform){toast('Pick the channel');$('#nc-pl').focus();return}
   const agent=isMgr()?$('#nc-ag').value:S.me.id;if(!agent){toast('Pick the agent');$('#nc-ag').focus();return}
   const dup=await ncCheckDup();
-  if(dup&&dup.blocked){toast(dup.some(x=>x.status==='Reserved'&&x.agent===S.me.name)?'This client already booked with you':'This client already booked with another agent, so you can\'t add them');return}
-  {const who=pname(agent);if(dup&&dup.length&&dup[0].agent===who){toast(agent===S.me.id?'This client is already in your list — search for the number':'This client is already in '+who+'\'s list');return}}
+  if(dup&&dup.blocked){toast(dup.some(x=>x.status==='Reserved'&&x.agent===S.me.name)?'This client already booked this course with you':'This client already booked this course with another agent');return}
+  if(dup&&dup.second){const ok=await guard(()=>Q(S.sb.rpc('add_client_course',{p_phone:phone,p_agent:agent,p_name:name,p_course:course,p_platform:platform,p_city:city,p_note:note||null})),'Client added ✓ (new client for '+course+')');if(ok){closeModal();loadView()}return}
+  {const who=pname(agent);if(dup&&dup.length&&dup[0].agent===who){toast(agent===S.me.id?'This client is already in your list for this course — search for the number':'This client is already in '+who+'\'s list for this course');return}}
   const ok=await guard(async()=>{
     if(dup&&dup.length){const {data:n,error}=await S.sb.rpc('claim_lead',{p_phone:phone,p_agent:agent,p_name:name,p_course:course,p_platform:platform,p_city:city,p_note:note||null});if(error)throw error;if(n>0)return true}
     const l=await Q(S.sb.from('leads').insert({name,phone,city,course,platform,status:'New',agent_id:agent,assigned_at:nowISO(),created_by:S.me.id}).select('id').maybeSingle());
@@ -2065,7 +2073,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=89;
+const APP_VER=90;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2822,6 +2830,7 @@ document.addEventListener('change',async e=>{
   if(el.dataset.actCh==='pg-round'){const r=(S.modal.pend||[]).find(x=>String(x.id)===el.dataset.rid);if(r)$('#pg-group-'+r.id).innerHTML=timeOptions(r.course,el.value);return}
   if(el.dataset.actCh==='r-round'){$('#r-group').innerHTML=timeOptions($('#r-course').value,el.value);return}
   if(el.dataset.actCh==='r-plan'){updResPrice();return}
+  if(el.dataset.actCh==='nc-course'){ncCheckDup();return}
   if(el.dataset.actCh==='ms-pick'){const w=$('#ms-why');if(el.value==='__other'){w.value='';w.focus()}else if(el.value)w.value=el.value;if(el.value&&el.value!=='__other'&&/دفع|سحب/.test(el.value)){const r=document.querySelector('input[name=ms-st][value=Withdrawn]');if(r)r.checked=true}return}
   if(el.dataset.actCh==='i-lead'){const o=el.selectedOptions[0];if(o&&o.value){$('#i-name').value=o.dataset.n||'';$('#i-phone').value=o.dataset.p||'';$('#i-course').value=o.dataset.c||''}return}
   if(el.id==='br-logo'&&el.files[0]){const f=el.files[0];const img=new Image();img.onload=()=>{const c=document.createElement('canvas');const sc=Math.min(1,256/Math.max(img.width,img.height));c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);S.brandLogo=c.toDataURL('image/png');$('#br-prev').src=S.brandLogo;URL.revokeObjectURL(img.src)};img.onerror=()=>toast("Couldn't read that image");img.src=URL.createObjectURL(f);return}
