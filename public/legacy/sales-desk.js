@@ -1081,6 +1081,10 @@ const RR_TABS=[['review','Waiting review',q=>q.status==='Requested'],['pay','Wai
 async function loadRefunds(){
   S.rr=S.rr||{};if(!S.rr.tab)S.rr.tab=S.me.role==='finance'?'pay':isMgr()?'review':'all';
   S.d.rr=await Q(S.sb.from('refund_requests').select('*').order('requested_at',{ascending:false}).limit(1000))||[];
+  /* the client's payment screenshots, so whoever reviews a request can check what was really paid */
+  try{const ids=[...new Set(S.d.rr.filter(q=>q.status!=='Cancelled').map(q=>q.reservation_id).filter(Boolean))];const P={};
+    for(let i=0;i<ids.length;i+=150){(await Q(S.sb.from('reservation_payments').select('reservation_id,amount,pay_date,method,proof_path').eq('kind','payment').in('reservation_id',ids.slice(i,i+150))))?.forEach(x=>(P[x.reservation_id]=P[x.reservation_id]||[]).push(x))}
+    S.d.rr.forEach(q=>q._pays=P[q.reservation_id]||[])}catch(_){}
 }
 function refundsView(){
   const L=S.d.rr;const agent=asAgent();const fin=S.me.role==='finance';
@@ -1092,6 +1096,7 @@ function refundsView(){
   const tabs=`<div class="tabs">${RR_TABS.map(([k,t,f])=>`<button data-act="rr-tab" data-k="${k}" class="${S.rr.tab===k?'on':''}">${t} · ${L.filter(f).length}</button>`).join('')}</div>`;
   const f=(RR_TABS.find(t=>t[0]===S.rr.tab)||RR_TABS[4])[2];const rows=L.filter(f);
   const act=q=>{const b=[];
+    if(q.req_proof)b.push(`<button class="btn sm" data-act="proof-view" data-p="${esc(q.req_proof)}" title="Screenshot sent with the request">📎</button>`);
     if(q.status==='Requested'&&isMgr())b.push(`<button class="btn sm pri" data-act="rr-review" data-id="${q.id}">Review</button>`);
     if(q.status==='Requested'&&(q.requested_by===S.me.id||isMgr()))b.push(`<button class="btn sm ghost" data-act="rr-cancel" data-id="${q.id}">Withdraw</button>`);
     if(q.status==='Approved'&&isFin())b.push(`<button class="btn sm pri" data-act="rr-pay" data-id="${q.id}">Mark as paid</button>`);
@@ -1123,6 +1128,7 @@ async function refundReqModal(r,b,kind,leadId){
     <div class="row"><div class="field"><label for="rr-meth">Refund through</label><select class="inp" id="rr-meth">${REFUND_METHODS.map(m=>`<option>${m}</option>`).join('')}</select></div>
      <div class="field"><label for="rr-phone">Wallet / InstaPay number <i>*</i></label><input class="inp num" id="rr-phone" value="${esc(r.phone||'')}" inputmode="tel"></div></div>
     <div class="field" style="margin-top:8px"><label for="rr-name">Name on that number / account <i>*</i></label><input class="inp ar" dir="auto" id="rr-name" value="${esc(r.client_name&&!/^unknown$/i.test(r.client_name)?r.client_name:'')}" placeholder="The full name registered on the wallet or InstaPay"></div></div>
+   ${proofInput('rr-reqproof','Screenshot <i>*</i>','The client\'s transfer screenshot (or the chat where they ask for the refund) — image or PDF, up to 10 MB. The admin sees it when reviewing.')}
    <div class="hint">Before you send it: did you offer the client to <b>defer to the next round</b> instead?</div>
   </div><div class="mf"><button class="btn bad" data-act="rr-save">Send refund request</button><button class="btn" data-act="close">Cancel</button></div>`);
 }
@@ -1133,6 +1139,8 @@ function rrInfo(q){const row=(t,v)=>v?`<tr><td class="hint" style="width:150px">
    ${row('Type',esc(RR_KIND[q.kind]||q.kind))}${row('Why',`<span class="ar" dir="auto">${esc(q.why||'')}</span>`)}${row('Paid when asked',egp(q.paid_snapshot)+(q.price_snapshot!=null?' of '+egp(q.price_snapshot):''))}
    ${row('Asked',egp(q.requested_amount))}${row('Rules say',egp(q.suggested))}${q.amount!=null?row('Approved','<b>'+egp(q.amount)+'</b>'):''}
    ${row('Send to',`${esc(q.method||'')} · <b class="num">${esc(q.wallet_phone||'')}</b> · <span class="ar">${esc(q.wallet_name||'')}</span>`)}
+   ${row('Screenshot with the request',q.req_proof?`<button class="btn sm pri" data-act="proof-view" data-p="${esc(q.req_proof)}">📎 View screenshot</button>`:'<span class="hint">None attached</span>')}
+   ${q._pays?row('Client\'s payments',q._pays.length?q._pays.map(p=>`<div style="margin:2px 0">${egp(p.amount)} · ${fmtDay(p.pay_date)}${p.method?' · '+esc(p.method):''} ${p.proof_path?`<button class="btn sm" data-act="proof-view" data-p="${esc(p.proof_path)}">📎 Screenshot</button>`:'<span class="pill amber">No screenshot</span>'}</div>`).join(''):'<span class="hint">No payments recorded</span>'):''}
    ${row('Opened',`${fmtWhen(q.requested_at)} by <span class="ar">${esc(pname(q.requested_by))}</span>`)}
    ${q.reviewed_at?row(q.status==='Cancelled'?'Withdrawn':'Reviewed',`${fmtWhen(q.reviewed_at)} by <span class="ar">${esc(pname(q.reviewed_by))}</span>${q.review_note?` — <span class="ar" dir="auto">${esc(q.review_note)}</span>`:''}`):''}
    ${q.paid_at?row('Paid',`${fmtDay(q.pay_date)} · ${esc(q.paid_method||'')} by <span class="ar">${esc(pname(q.paid_by))}</span>${q.pay_note?` — ${esc(q.pay_note)}`:''} ${q.proof_path?`<button class="btn sm" data-act="proof-view" data-p="${esc(q.proof_path)}">📎 Screenshot</button>`:''}`):''}
@@ -1161,7 +1169,8 @@ async function rrAct(act,a,id){
   if(act==='rr-pay'){const q=rrById(id);if(q)rrPayModal(q);return}
   if(act==='rr-save'){const m=S.modal;const amt=+$('#rr-amt').value;const why=$('#rr-why').value.trim(),ph=$('#rr-phone').value.trim(),nm=$('#rr-name').value.trim();
     if(!(amt>0)){toast('Enter the amount');return}if(!why){toast('Write why the client wants a refund');return}if(!ph||!nm){toast('Write the number and the name the money goes back to');return}
-    a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_request',{p_res:m.res.id,p_kind:$('#rr-kind').value,p_amount:amt,p_why:why,p_method:$('#rr-meth').value,p_phone:normPhone(ph)||ph,p_name:nm})),'Refund request sent to your team leader ✓');a.disabled=false;if(ok){markSheetRed({reservation_id:m.res.id},'refund');await rrReload()}return}
+    if(!($('#rr-reqproof').files||[])[0]){toast('Attach the screenshot');$('#rr-reqproof').focus();return}
+    a.disabled=true;const ok=await guard(async()=>{const proof=await uploadProof('rr-reqproof','refund-req');return Q(S.sb.rpc('refund_request',{p_res:m.res.id,p_kind:$('#rr-kind').value,p_amount:amt,p_why:why,p_method:$('#rr-meth').value,p_phone:normPhone(ph)||ph,p_name:nm,p_proof:proof}))},'Refund request sent to your team leader ✓');a.disabled=false;if(ok){markSheetRed({reservation_id:m.res.id},'refund');await rrReload()}return}
   if(act==='rr-approve'||act==='rr-reject'||act==='rr-defer'){const amt=+$('#rv-amt').value;const note=$('#rv-note').value.trim();
     if(act!=='rr-approve'&&!note){toast('Write a note');return}
     a.disabled=true;const ok=await guard(()=>Q(S.sb.rpc('refund_review',{p_id:+id,p_action:act.slice(3),p_amount:act==='rr-approve'?amt:null,p_note:note||null})),act==='rr-approve'?'Approved ✓ Finance will send it':act==='rr-defer'?'Marked as deferred ✓ Move the client in Rounds':'Rejected');a.disabled=false;if(ok)await rrReload();return}
@@ -2073,7 +2082,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=90;
+const APP_VER=91;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
