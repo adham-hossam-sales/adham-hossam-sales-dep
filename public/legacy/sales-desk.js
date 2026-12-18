@@ -1128,7 +1128,7 @@ async function refundReqModal(r,b,kind,leadId){
     <div class="row"><div class="field"><label for="rr-meth">Refund through</label><select class="inp" id="rr-meth">${REFUND_METHODS.map(m=>`<option>${m}</option>`).join('')}</select></div>
      <div class="field"><label for="rr-phone">Wallet / InstaPay number <i>*</i></label><input class="inp num" id="rr-phone" value="${esc(r.phone||'')}" inputmode="tel"></div></div>
     <div class="field" style="margin-top:8px"><label for="rr-name">Name on that number / account <i>*</i></label><input class="inp ar" dir="auto" id="rr-name" value="${esc(r.client_name&&!/^unknown$/i.test(r.client_name)?r.client_name:'')}" placeholder="The full name registered on the wallet or InstaPay"></div></div>
-   ${proofInput('rr-reqproof','Screenshot <i>*</i>','The client\'s transfer screenshot (or the chat where they ask for the refund) — image or PDF, up to 10 MB. The admin sees it when reviewing.')}
+   ${proofInput('rr-reqproof','Extra screenshot (optional)','Not needed: the admin already sees the transfer screenshots from the booking. Attach something only if there is more, like the chat where the client asks for the refund.')}
    <div class="hint">Before you send it: did you offer the client to <b>defer to the next round</b> instead?</div>
   </div><div class="mf"><button class="btn bad" data-act="rr-save">Send refund request</button><button class="btn" data-act="close">Cancel</button></div>`);
 }
@@ -1169,7 +1169,6 @@ async function rrAct(act,a,id){
   if(act==='rr-pay'){const q=rrById(id);if(q)rrPayModal(q);return}
   if(act==='rr-save'){const m=S.modal;const amt=+$('#rr-amt').value;const why=$('#rr-why').value.trim(),ph=$('#rr-phone').value.trim(),nm=$('#rr-name').value.trim();
     if(!(amt>0)){toast('Enter the amount');return}if(!why){toast('Write why the client wants a refund');return}if(!ph||!nm){toast('Write the number and the name the money goes back to');return}
-    if(!($('#rr-reqproof').files||[])[0]){toast('Attach the screenshot');$('#rr-reqproof').focus();return}
     a.disabled=true;const ok=await guard(async()=>{const proof=await uploadProof('rr-reqproof','refund-req');return Q(S.sb.rpc('refund_request',{p_res:m.res.id,p_kind:$('#rr-kind').value,p_amount:amt,p_why:why,p_method:$('#rr-meth').value,p_phone:normPhone(ph)||ph,p_name:nm,p_proof:proof}))},'Refund request sent to your team leader ✓');a.disabled=false;if(ok){markSheetRed({reservation_id:m.res.id},'refund');await rrReload()}return}
   if(act==='rr-approve'||act==='rr-reject'||act==='rr-defer'){const amt=+$('#rv-amt').value;const note=$('#rv-note').value.trim();
     if(act!=='rr-approve'&&!note){toast('Write a note');return}
@@ -2082,7 +2081,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=91;
+const APP_VER=92;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
