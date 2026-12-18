@@ -597,6 +597,15 @@ function refundLog(b) {
       if (String(v[i][3]).trim() !== '') lastData = first + i;
       if (!row && String(v[i][12]).indexOf(code) >= 0) row = first + i;
     }
+    /* a row someone typed by hand for this client (same mobile, request date within 30 days) counts as this request's row */
+    if (!row) {
+      const k = String(q.client_phone || '').replace(/\D/g, '').slice(-10), t0 = new Date(q.requested_at).getTime();
+      for (let i = v.length - 1; i >= 0 && k.length === 10; i--) {
+        if (String(v[i][4]).replace(/\D/g, '').slice(-10) !== k) continue;
+        const m = String(v[i][6]).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (!m) continue;
+        if (Math.abs(new Date(+m[3], +m[2] - 1, +m[1]).getTime() - t0) <= 30 * 86400000) { row = first + i; break; }
+      }
+    }
     const isNew = !row; if (isNew) row = lastData + 1;
     if (isNew) {
       ws.getRange(row, 5).setNumberFormat('@'); ws.getRange(row, 10).setNumberFormat('@');
@@ -604,7 +613,8 @@ function refundLog(b) {
         day(q.requested_at), q.amount != null ? +q.amount : +q.requested_amount || 0, q.wallet_name || '', phone0(q.wallet_phone), q.paid_method || q.method || '', status, note]]);
       ws.getRange(row, 1).setNumberFormat('dd/MM/yyyy'); ws.getRange(row, 7).setNumberFormat('dd/MM/yyyy');
     } else {
-      ws.getRange(row, 12).setValue(status);
+      const cur = String(ws.getRange(row, 12).getDisplayValue()).trim();
+      if (!(cur === 'تم الاسترداد' && status !== 'تم الاسترداد')) ws.getRange(row, 12).setValue(status);
       if (q.amount != null) ws.getRange(row, 8).setValue(+q.amount);
       if (q.paid_method) ws.getRange(row, 11).setValue(q.paid_method);
     }
