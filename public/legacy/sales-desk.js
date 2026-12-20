@@ -493,6 +493,9 @@ async function syncPr(rid,src,roundName){const wb=await fetchSheetBook(src.url);
 /* ================= leads ================= */
 /* a lead counts in a period from the day it was given to the agent (assigned_at); old leads without it use the day they were added */
 function givenIn(qb,from,to){const a=startISO(from),b=endISO(to);return qb.or(`and(assigned_at.gte."${a}",assigned_at.lt."${b}"),and(assigned_at.is.null,created_at.gte."${a}",created_at.lt."${b}")`)}
+/* agents who left (account deactivated): their New calls and follow-ups are hidden from the working lists */
+const goneIds=()=>Object.values(S.profiles||{}).filter(p=>p.active===false).map(p=>p.id);
+const hideGone=q=>{const g=goneIds();return g.length?q.or(`agent_id.is.null,agent_id.not.in.(${g.join(',')})`):q};
 function leadsQuery(sel,opts,tabOver){
   let qb=S.sb.from('leads').select(sel,opts);const f=S.f;const [from,to]=periodRange();const tab=tabOver||f.tab;
   if(tab==='new')qb=qb.eq('status','New');
@@ -509,6 +512,7 @@ function leadsQuery(sel,opts,tabOver){
   if(f.course)qb=byCourse(qb,f.course);
   if(f.platform)qb=qb.eq('platform',f.platform);
   if(f.agent)qb=f.agent==='none'?qb.is('agent_id',null):qb.eq('agent_id',f.agent);
+  else if(['new','fu','later','stale'].includes(tab))qb=hideGone(qb);
   const q=enDigits(f.q).trim().replace(/[%,()*]/g,'');
   if(q){const full=normPhone(q);
     /* a complete mobile number: exact match on the saved formats (fast, uses the phone index) */
@@ -517,7 +521,7 @@ function leadsQuery(sel,opts,tabOver){
   return qb;
 }
 async function loadDue(agent){let q=fuScope(S.sb.from('leads').select('*')).or(dueOr()).not('status','in','("Reserved","Not Interested")').order('follow_up_at',{ascending:true,nullsFirst:false}).order('follow_up').limit(100);
-  if(asAgent())q=q.eq('agent_id',S.me.id);else if(agent)q=agent==='none'?q.is('agent_id',null):q.eq('agent_id',agent);
+  if(asAgent())q=q.eq('agent_id',S.me.id);else if(agent)q=agent==='none'?q.is('agent_id',null):q.eq('agent_id',agent);else q=hideGone(q);
   const f=S.f;if(f.course)q=byCourse(q,f.course);if(f.platform)q=q.eq('platform',f.platform);return await Q(q)}
 async function loadLeads(){
   {const [from,to]=periodRange();try{S._resIds=[...new Set(((await all(()=>S.sb.from('reservations').select('lead_id').gte('res_date',from).lte('res_date',to).neq('status','Cancelled')))||[]).map(x=>x.lead_id).filter(Boolean))]}catch(e){S._resIds=null}}
@@ -526,7 +530,7 @@ async function loadLeads(){
   const [r,due]=await Promise.all([Q(qb.range(f.page*PAGE,f.page*PAGE+PAGE-1)),
     /* call-backs whose time has come show on top of the new calls, flagged, until someone calls them */
     f.tab==='new'&&!f.page&&!f.q.trim()&&(!f.status||f.status==='New')?loadDue(asAgent()?null:f.agent):Promise.resolve([])]);
-  let sq=staleQ(S.sb.from('leads').select('id',{count:'exact',head:true}));if(asAgent())sq=sq.eq('agent_id',S.me.id);else if(f.agent&&f.agent!=='none')sq=sq.eq('agent_id',f.agent);if(f.course)sq=byCourse(sq,f.course);if(f.platform)sq=sq.eq('platform',f.platform);
+  let sq=staleQ(S.sb.from('leads').select('id',{count:'exact',head:true}));if(asAgent())sq=sq.eq('agent_id',S.me.id);else if(f.agent&&f.agent!=='none')sq=sq.eq('agent_id',f.agent);else if(!f.agent)sq=hideGone(sq);if(f.course)sq=byCourse(sq,f.course);if(f.platform)sq=sq.eq('platform',f.platform);
   const TABS=['all','new','stale','later','fu','res'];
   const [stale,...tc]=await Promise.all([Q(sq).then(x=>x.count||0,e=>{console.warn('stale',e);return 0}),
     ...TABS.map(k=>Q(leadsQuery('id',{count:'exact',head:true},k)).then(x=>x.count||0,()=>null))]);
@@ -2088,7 +2092,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=94;
+const APP_VER=95;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
