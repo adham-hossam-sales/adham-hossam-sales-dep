@@ -23,6 +23,7 @@ function doPost(e) {
     if (body.action === 'tlreq') return out(tlRequest(body));
     if (body.action === 'refundlog') return out(refundLog(body));
     if (body.action === 'mirror') { checkAdmin(body.access_token); return out(mirrorTabs(body)); }
+    if (body.action === 'syncteam') { checkAdmin(body.access_token); return out(syncFromTeam(body)); }
     const who = checkAdmin(body.access_token);
     const ss = makeBook(body, who);
     return out({ ok: true, url: ss.getUrl(), id: ss.getId() });
@@ -619,5 +620,47 @@ function refundLog(b) {
       if (q.paid_method) ws.getRange(row, 11).setValue(q.paid_method);
     }
     return { ok: true, row: row, added: isNew, status: status };
+  } finally { lock.releaseLock(); }
+}
+
+/* ===== make "System New Round 42" look like the team's "New Round 42" =====
+   Every team tab is copied over (values, colours, bold), tab by tab, by name. A tab the system sheet does not have is created.
+   Rows that are only in the system sheet (bookings the system wrote that the team never typed) are kept, added under the team rows. */
+const TEAM_SHEET = '1h1p5cJJyZh_vWfsO5RtSgM-zo6q9a5VcbAeNsya06dU';
+function syncFromTeam(b) {
+  const T = SpreadsheetApp.openById(b.src || TEAM_SHEET), D = SpreadsheetApp.openById(b.dst || SHEETS.marketing); const done = [];
+  const key = function (r) { return String(r[3] || '').replace(/\D/g, '').slice(-10); };
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  try {
+    /* every number anywhere in the team sheet: a system row whose client the team moved to another tab is not kept twice */
+    const inTeam = {};
+    T.getSheets().forEach(function (s) { const n = s.getLastRow(); if (n < 1) return;
+      s.getRange(1, 4, n, 1).getValues().forEach(function (r) { String(r[0]).split(/[\/,&]/).forEach(function (x) { const k = x.replace(/\D/g, '').slice(-10); if (k.length === 10) inTeam[k] = 1; }); }); });
+    T.getSheets().forEach(function (s, idx) {
+      const name = s.getName(); let d = D.getSheetByName(name);
+      const nc = Math.max(s.getLastColumn(), 11), nr = Math.max(s.getLastRow(), 1);
+      const rg = s.getRange(1, 1, nr, nc); const v = rg.getValues(), bg = rg.getBackgrounds(), fc = rg.getFontColors(), fw = rg.getFontWeights();
+      let keep = [];
+      if (!d) { d = D.insertSheet(name, Math.min(idx, D.getSheets().length)); }
+      else {
+        const dl = d.getLastRow(), dc = Math.max(d.getLastColumn(), 11);
+        if (dl > 0) {
+          const have = {}; v.forEach(function (r) { const k = key(r); if (k.length === 10) have[k] = 1; });
+          const dv = d.getRange(1, 1, dl, Math.max(dc, nc)).getValues();
+          keep = dv.filter(function (r) { const k = key(r); return k.length === 10 && !have[k] && !inTeam[k] && String(r[2]).trim(); })
+                   .map(function (r) { r = r.slice(0, nc); while (r.length < nc) r.push(''); return r; });
+          d.getRange(1, 1, dl, Math.max(dc, nc)).clearContent().setBackground(null).setFontColor(null).setFontWeight(null);
+        }
+      }
+      const need = nr + keep.length + 5; if (d.getMaxRows() < need) d.insertRowsAfter(d.getMaxRows(), need - d.getMaxRows());
+      if (d.getMaxColumns() < nc) d.insertColumnsAfter(d.getMaxColumns(), nc - d.getMaxColumns());
+      d.getRange(1, 1, nr, nc).setValues(v).setBackgrounds(bg).setFontColors(fc).setFontWeights(fw);
+      if (keep.length) d.getRange(nr + 1, 1, keep.length, nc).setValues(keep);
+      for (let c = 1; c <= nc; c++) { try { d.setColumnWidth(c, s.getColumnWidth(c)); } catch (e) {} }
+      d.setRightToLeft(s.isRightToLeft());
+      done.push(name + ': ' + nr + ' rows' + (keep.length ? ' + ' + keep.length + ' kept from the system' : ''));
+    });
+    const extra = D.getSheets().map(function (x) { return x.getName(); }).filter(function (n) { return !T.getSheetByName(n); });
+    return { ok: true, done: done, only_in_system: extra };
   } finally { lock.releaseLock(); }
 }
