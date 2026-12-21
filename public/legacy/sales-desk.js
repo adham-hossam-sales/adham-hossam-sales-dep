@@ -2092,7 +2092,7 @@ async function syncOneRound(rid,src,roundName){const wb=await fetchSheetBook(src
   const plan=await planSync(roundName,rows);plan.src={url:src.url,tab:src.tab,groups,bars};const old=setting('round_sync',{})[rid];
   if(!plan.add.length&&!plan.upd.length&&old&&canon({g:old.groups,b:old.bars})===canon({g:groups,b:bars}))return {add:0,upd:0};
   await applySync(roundName,'Cairo',plan);return {add:plan.add.length,upd:plan.upd.length}}
-const APP_VER=96;
+const APP_VER=97;
 /* last sync time shared by every open tab and reload in this browser, so the sheets are read once every few minutes, not once per tab */
 function lsSyncAt(){try{return +localStorage.getItem('sd_sync_at')||0}catch(_){return 0}}
 async function autoSyncRounds(force){if(!S.me||!isAdmin()||S._asBusy)return;
@@ -2231,9 +2231,9 @@ function mgrReportsHtml(rows){
   </tbody></table></div>`}
 async function mgrReportModal(id){
   let r=null;if(id){r=(S.d.reports.mgr||[]).find(x=>x.id===+id);}
-  const mine=!r||r.author_id===S.me.id;const d=r?r.report_date:today();
+  const mine=!r||r.author_id===S.me.id;const d=r?r.report_date:repDay(); // after midnight (before 6 AM) the report is still for yesterday
   S.modal={type:'mrep',id:r?r.id:null,date:d,team:r?r.team:null};
-  const body=team=>`${mine?`<div class="row"><div class="field" style="max-width:220px"><label for="mr-d">Report date</label><input type="date" class="inp" id="mr-d" data-ch="mr-d" value="${esc(d)}" max="${today()}" ${r?'disabled':''}></div><div class="sp"></div>${r?'':'<button class="btn sm" data-act="mr-refresh">Refresh numbers</button>'}</div>`:`<div class="hint">By <b class="ar">${esc(pname(r.author_id))}</b> · ${fmtDay(r.report_date)} · added ${fmtWhen(r.created_at)}</div>`}
+  const body=team=>`${mine?`<div class="row"><div class="field" style="max-width:220px"><label for="mr-d">Report date</label><input type="date" class="inp" id="mr-d" data-ch="mr-d" value="${esc(d)}" max="${repDay()}" ${r?'disabled':''}></div><div class="sp"></div>${r?'':'<button class="btn sm" data-act="mr-refresh">Refresh numbers</button>'}</div>`:`<div class="hint">By <b class="ar">${esc(pname(r.author_id))}</b> · ${fmtDay(r.report_date)} · added ${fmtWhen(r.created_at)}</div>`}
    <div><h3 style="margin-bottom:6px">${isAdmin()&&mine?'Whole team':'My team'} on ${fmtDay(S.modal.date)}</h3><div id="mr-team">${team?teamTable(team):'<div class="empty"><span class="spin"></span> Counting the team\'s work…</div>'}</div></div>
    ${mine?`<div class="field"><label for="mr-done">What I did today <i>*</i></label><textarea class="inp ar" dir="auto" id="mr-done" rows="4">${esc(r?.done_today||'')}</textarea></div>
     <div class="field"><label for="mr-notes">Team: highlights, problems, who needs help</label><textarea class="inp ar" dir="auto" id="mr-notes" rows="4">${esc(r?.team_notes||'')}</textarea></div>
