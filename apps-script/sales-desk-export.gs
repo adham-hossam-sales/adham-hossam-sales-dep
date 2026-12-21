@@ -125,7 +125,8 @@ const LOC_EN = [[/مصر\s*الجديد/, 'Masr El Gedida'], [/المهندسي�
   [/التجمع|tagamo/i, 'Tagamoa'], [/مدين[ةه]\s*نصر|nasr/i, 'Nasr City'], [/[اأ]ونلاين|online/i, 'Online']];
 
 function norm(s) { return String(s || '').replace(/[‎‏‪-‮]/g, '').replace(/[ىي]/g, 'ي').replace(/[ةه]/g, 'ه').replace(/[أإآ]/g, 'ا').replace(/\s+/g, ' ').trim().toLowerCase(); }
-function digits10(s) { const d = String(s || '').replace(/\D/g, ''); return d.slice(-10); }
+function enNum(s) { return String(s || '').replace(/[\u0660-\u0669]/g, function (c) { return c.charCodeAt(0) - 0x0660; }).replace(/[\u06F0-\u06F9]/g, function (c) { return c.charCodeAt(0) - 0x06F0; }); }
+function digits10(s) { const d = enNum(s).replace(/\D/g, ''); return d.slice(-10); }
 function agentKey(name) { const n = norm(name); if (/^omar\s+azzam/.test(n)) return 'omar azzam'; if (/^omar/.test(n)) return 'omar zein'; return n.split(' ')[0]; }
 
 function whoAmI(tok) {
@@ -164,9 +165,9 @@ function reserveToSheet(b) {
   const kind = /edukido|young director|business/i.test(course) ? 'edukido' : /pr/i.test(course) ? 'pr' : /graphic/i.test(course) ? 'graphic' : /edit/i.test(course) ? 'editing' : 'marketing';
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
-    if (kind === 'edukido') return writeEdukido(r, x);
-    if (kind === 'marketing') return writeMarketing(r, x);
-    return writeTable(kind, r, x);
+    const res = kind === 'edukido' ? writeEdukido(r, x) : kind === 'marketing' ? writeMarketing(r, x) : writeTable(kind, r, x);
+    SpreadsheetApp.flush(); // a sheet rule (e.g. a dropdown) that rejects the row fails here, so the website gets the reason
+    return res;
   } finally { lock.releaseLock(); }
 }
 
@@ -550,7 +551,8 @@ function writeEdukido(r, x) {
   let row = 2; for (let i = v.length - 1; i >= 0; i--) if (String(v[i][2]).trim() || String(v[i][3]).trim()) { row = i + 3; break; }
   let num = 0; for (let i = 0; i < v.length; i++) { const n = Number(v[i][0]); if (n > num && (String(v[i][2]).trim() || String(v[i][3]).trim())) num = n; }
   const lists = ss.getSheetByName('Lists'); const L = lists ? lists.getRange(2, 1, 39, 3).getDisplayValues() : [];
-  const col = function (c) { return L.map(function (q) { return String(q[c]).trim(); }).filter(String); };
+  // keep the list value exactly as typed ("Tagmo3 " has a trailing space) so the sheet's dropdown accepts it
+  const col = function (c) { return L.map(function (q) { return String(q[c]); }).filter(function (q) { return q.trim(); }); };
   const pick = function (list, val) { const nv = norm(val); if (!nv) return ''; for (let i = 0; i < list.length; i++) if (norm(list[i]) === nv) return list[i]; for (let i = 0; i < list.length; i++) if (norm(list[i]).indexOf(nv) >= 0 || nv.indexOf(norm(list[i])) >= 0) return list[i]; return ''; };
   const locRaw = String(x.location || (String(r.notes || '').match(/Location:\s*(.+)/) || [])[1] || (/online/i.test(r.attendance || '') ? 'Online' : '')).trim();
   const loc = pick(col(0), locRaw);
